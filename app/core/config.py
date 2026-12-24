@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     app_description: str = "A lightweight backend API for the App Platform."
     environment: Literal["development", "production"] = "development"
     allowed_origins: list[str] = ["http://localhost:4200"]
+    github_token: str = ""
+    github_owner: str = ""
+    github_repository: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

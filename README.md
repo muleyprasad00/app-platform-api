@@ -2,15 +2,16 @@
 
 ## Project overview
 
-App Platform API is a small FastAPI backend that currently exposes a health
-check endpoint. It provides a clean starting point for adding API routes as
-the application grows.
+App Platform API is a small FastAPI backend that exposes a health check and
+endpoints for reading and updating JSON configuration files in a configured
+GitHub repository.
 
 ## Technology stack
 
 - Python 3.9+
 - FastAPI for the HTTP API and OpenAPI documentation
 - Pydantic and Pydantic Settings for response models and configuration
+- Python's standard-library HTTP client for GitHub REST API requests
 - Uvicorn as the ASGI development and production server
 
 ## Project structure
@@ -21,7 +22,10 @@ app-platform-api/
 │   ├── core/
 │   │   └── config.py       # Application settings and environment variables
 │   ├── routes/
-│   │   └── health.py       # Health-check endpoint
+│   │   ├── github.py        # GitHub read and write endpoints
+│   │   └── health.py        # Health-check endpoint
+│   ├── services/
+│   │   └── github.py       # GitHub REST API client
 │   └── main.py             # FastAPI app, CORS, and route registration
 ├── .env.example            # Safe template for local configuration
 ├── .gitignore              # Local and generated files excluded from Git
@@ -94,6 +98,9 @@ Edit `.env` to configure the application:
 | `APP_DESCRIPTION` | FastAPI application description | `A lightweight backend API for the App Platform.` |
 | `ENVIRONMENT` | Deployment environment (`development` or `production`) | `development` |
 | `ALLOWED_ORIGINS` | JSON array of frontend origins permitted by CORS | `["http://localhost:4200"]` |
+| `GITHUB_TOKEN` | Fine-grained GitHub Personal Access Token; keep this server-side | Empty |
+| `GITHUB_OWNER` | GitHub user or organization that owns the repository | Empty |
+| `GITHUB_REPOSITORY` | Configuration repository name | `app-ui-config` |
 
 For Angular's local development server, keep
 `ALLOWED_ORIGINS=["http://localhost:4200"]`. To allow additional frontends,
@@ -102,7 +109,8 @@ include their full origins in the JSON array, for example
 Origins must include the scheme and must not include a path.
 
 Keep `.env` local; it is excluded from Git. `.env.example` contains development
-defaults and is safe to commit.
+defaults and empty GitHub credential values, and is safe to commit. The GitHub
+token is used only by the backend and is never returned by its API.
 
 ## Run the FastAPI application
 
@@ -119,6 +127,11 @@ The API will be available at `http://127.0.0.1:8000`.
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | Check whether the API is running |
+| `GET` | `/api/github/repository` | Get basic information about the configured repository |
+| `GET` | `/api/github/branches` | List repository branches and latest commit IDs |
+| `GET` | `/api/github/files?branch=main&path=config.json` | Read a file from a branch |
+| `PUT` | `/api/github/files` | Create or update a JSON file on a branch |
+| `POST` | `/api/github/branches` | Create a branch from an existing branch |
 
 Example response:
 
@@ -134,6 +147,126 @@ Swagger UI documentation: `http://127.0.0.1:8000/docs`
 OpenAPI schema: `http://127.0.0.1:8000/openapi.json`
 
 ReDoc documentation: `http://127.0.0.1:8000/redoc`
+
+In Swagger UI, expand a GitHub endpoint, select **Try it out**, enter any
+required query parameters or request body, and select **Execute**. The GitHub
+routes use the repository and token configured on the server; no token is sent
+by the browser.
+
+Example requests:
+
+```text
+GET http://127.0.0.1:8000/api/github/repository
+GET http://127.0.0.1:8000/api/github/branches
+GET http://127.0.0.1:8000/api/github/files?branch=main&path=config.json
+```
+
+Example repository response:
+
+```json
+{
+  "id": 123456789,
+  "name": "example-repository",
+  "full_name": "example-owner/example-repository",
+  "private": true,
+  "visibility": "private",
+  "description": "Example repository",
+  "html_url": "https://github.com/example-owner/example-repository",
+  "default_branch": "main"
+}
+```
+
+Example branches response:
+
+```json
+[
+  {
+    "name": "main",
+    "commit": "0123456789abcdef0123456789abcdef01234567"
+  }
+]
+```
+
+Example file response:
+
+```json
+{
+  "name": "config.json",
+  "path": "config.json",
+  "sha": "0123456789abcdef0123456789abcdef01234567",
+  "size": 20,
+  "html_url": "https://github.com/example-owner/example-repository/blob/main/config.json",
+  "content": "{\n  \"enabled\": true\n}"
+}
+```
+
+### Write a JSON configuration file
+
+`PUT /api/github/files` creates the file when it is absent or updates it when
+it exists. The request content must be a JSON object:
+
+```json
+{
+  "branch": "development",
+  "path": "configs/development/grid-config.json",
+  "content": {
+    "columns": [
+      {
+        "field": "name",
+        "headerName": "Name",
+        "visible": true
+      }
+    ]
+  },
+  "message": "Update grid configuration"
+}
+```
+
+Example response:
+
+```json
+{
+  "operation": "updated",
+  "path": "configs/development/grid-config.json",
+  "branch": "development",
+  "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+  "commit_url": "https://github.com/example-owner/app-ui-config/commit/0123456789abcdef0123456789abcdef01234567"
+}
+```
+
+### Create a branch
+
+`POST /api/github/branches` creates a branch from the latest commit on its
+source branch:
+
+```json
+{
+  "branch_name": "feature/grid-config",
+  "source_branch": "development"
+}
+```
+
+Example response:
+
+```json
+{
+  "name": "feature/grid-config",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "url": "https://api.github.com/repos/example-owner/app-ui-config/git/refs/heads/feature/grid-config"
+}
+```
+
+To try the full workflow in Swagger at `http://127.0.0.1:8000/docs`:
+
+1. Call `GET /api/github/repository` and `GET /api/github/branches`.
+2. Read a known JSON file with `GET /api/github/files`, setting `branch` and
+   `path`.
+3. Use `PUT /api/github/files` with a development branch and a JSON request
+   body. Repeat with the same path to update the file and verify that
+   `operation` is `updated`.
+4. Use `POST /api/github/branches` with a new branch name and the development
+   source branch.
+5. Check the returned commit URL and branch in GitHub.
 
 ## GitHub setup
 
@@ -192,6 +325,26 @@ app.include_router(configuration_router, prefix="/api")
 Follow the same pattern for future route modules such as `users.py` or
 `projects.py`. Add a new folder only if a future feature needs one.
 
+## Create a GitHub Fine-grained Personal Access Token
+
+1. In GitHub, open **Settings** → **Developer settings** → **Personal access
+   tokens** → **Fine-grained tokens**, then select **Generate new token**.
+2. Choose the resource owner that owns the target repository and restrict
+   **Repository access** to only that repository.
+3. Under **Repository permissions**, grant **Contents: Read and write**.
+   Metadata read access is included automatically by GitHub when repository
+   access is restricted.
+4. Generate the token and copy it when GitHub displays it. Store it in the
+   local `.env` as `GITHUB_TOKEN`, or add it as a secret in Render's
+   **Environment** tab. Never commit or send the token to Angular.
+5. Set `GITHUB_OWNER` to the user/organization that owns `app-ui-config`, and
+   set `GITHUB_REPOSITORY=app-ui-config`. Restart the local server after
+   changing `.env`.
+
+For Render, add these values under the service's **Environment** tab. Store
+`GITHUB_TOKEN` as a secret environment variable and never add it to source
+control, frontend configuration, request examples, or API responses.
+
 ## Deploy to Render
 
 ### Create the Render Web Service
@@ -216,9 +369,8 @@ Follow the same pattern for future route modules such as `users.py` or
 
 ### Configure environment variables
 
-No environment variables are required for the application to start: settings
-have defaults, and a local `.env` file is not required in production. In the
-service's **Environment** tab, set:
+In the service's **Environment** tab, set the GitHub values along with any
+application settings:
 
 | Variable | Required? | Render value |
 | --- | --- | --- |
@@ -227,6 +379,9 @@ service's **Environment** tab, set:
 | `APP_NAME` | Optional | Defaults to `App Platform API` |
 | `APP_VERSION` | Optional | Defaults to `0.1.0` |
 | `APP_DESCRIPTION` | Optional | Defaults to `A lightweight backend API for the App Platform.` |
+| `GITHUB_TOKEN` | Required for GitHub endpoints | Fine-grained Personal Access Token (secret) |
+| `GITHUB_OWNER` | Required for GitHub endpoints | GitHub user or organization name |
+| `GITHUB_REPOSITORY` | Required for GitHub endpoints | Repository name |
 
 Use the full frontend origin, including its scheme and port if applicable, and
 do not include a path. To allow both the deployed frontend and local Angular
@@ -237,7 +392,8 @@ when the frontend origin is known; do not use a placeholder in production.
 
 Render supplies `PORT` to the running service. Do not set it manually. Do not
 upload or commit a local `.env` file; configure deployment values in Render's
-Environment tab instead.
+Environment tab instead. Enter the token in Render's **Environment** tab as a
+secret value; do not put it in source code or a frontend environment file.
 
 ### Check the deployment
 
