@@ -1,0 +1,18 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+.vscode/
+.idea/
+
+# Other common local and generated files
+*.py[cod]
+*.egg-info/
+env/
+ENV/
+.env.*
+!.env.example
+.coverage
+htmlcov/
