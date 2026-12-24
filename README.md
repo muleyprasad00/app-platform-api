@@ -194,15 +194,68 @@ Follow the same pattern for future route modules such as `users.py` or
 
 ## Deploy to Render
 
-Create a **Web Service** in Render and connect this repository. Configure:
+### Create the Render Web Service
 
-- **Runtime:** Python
-- **Build command:** `pip install -r requirements.txt`
-- **Start command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+1. Push this project to a GitHub repository and sign in to [Render](https://render.com/).
+2. From the Render dashboard, select **New +** → **Web Service**.
+3. Connect GitHub if prompted, authorize Render to access the repository, and
+   select this project's repository.
+4. Configure the service:
 
-In the Render service's **Environment** settings, add `APP_NAME`,
-`APP_VERSION`, `APP_DESCRIPTION`, `ENVIRONMENT`, and `ALLOWED_ORIGINS` as needed.
-Set `ENVIRONMENT` to `production` and set `ALLOWED_ORIGINS` to a JSON array
-containing the deployed Angular URL, for example
-`["https://app.example.com"]`. Render supplies the `PORT` environment variable
-at runtime; no `.env` file is needed in production.
+   | Setting | Value |
+   | --- | --- |
+   | **Name** | Any available service name |
+   | **Runtime** | Python 3 |
+   | **Build Command** | `pip install -r requirements.txt` |
+   | **Start Command** | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
+   | **Instance Type** | Free |
+
+5. Add the environment variables described below, then select **Create Web
+   Service**. Render builds and deploys the selected branch and provides an
+   HTTPS URL for the service.
+
+### Configure environment variables
+
+No environment variables are required for the application to start: settings
+have defaults, and a local `.env` file is not required in production. In the
+service's **Environment** tab, set:
+
+| Variable | Required? | Render value |
+| --- | --- | --- |
+| `ENVIRONMENT` | Recommended | `production` |
+| `ALLOWED_ORIGINS` | For browser-based frontend requests | A JSON array of allowed frontend origins, such as `["https://<your-frontend-domain>"]` |
+| `APP_NAME` | Optional | Defaults to `App Platform API` |
+| `APP_VERSION` | Optional | Defaults to `0.1.0` |
+| `APP_DESCRIPTION` | Optional | Defaults to `A lightweight backend API for the App Platform.` |
+
+Use the full frontend origin, including its scheme and port if applicable, and
+do not include a path. To allow both the deployed frontend and local Angular
+development, include both origins, for example
+`["https://<your-frontend-domain>","http://localhost:4200"]`. The default
+`ALLOWED_ORIGINS` value is `["http://localhost:4200"]`. Update the Render value
+when the frontend origin is known; do not use a placeholder in production.
+
+Render supplies `PORT` to the running service. Do not set it manually. Do not
+upload or commit a local `.env` file; configure deployment values in Render's
+Environment tab instead.
+
+### Check the deployment
+
+- In the Render service dashboard, open **Logs** to follow the build and
+  runtime logs. A successful start should show Uvicorn running and no startup
+  traceback. If the deploy fails, inspect the latest build and runtime log
+  entries before retrying.
+- Copy the service's HTTPS URL from the Render dashboard and check
+  `https://<your-render-service>.onrender.com/api/health`. It should return
+  HTTP 200 with:
+
+  ```json
+  {
+    "status": "healthy",
+    "message": "App Platform API is running"
+  }
+  ```
+
+- Open `https://<your-render-service>.onrender.com/docs` to confirm Swagger UI
+  loads. This project does not define a root endpoint, so use `/api/health` as
+  the service response check.
