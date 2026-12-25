@@ -1,6 +1,6 @@
 """Application settings loaded from environment variables and an optional .env file."""
 
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,8 +16,13 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_owner: str = ""
     github_repository: str = ""
+    database_url: Optional[str] = None
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
 
 settings = Settings()

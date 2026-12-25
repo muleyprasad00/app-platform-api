@@ -11,6 +11,7 @@ GitHub repository.
 - Python 3.9+
 - FastAPI for the HTTP API and OpenAPI documentation
 - Pydantic and Pydantic Settings for response models and configuration
+- SQLAlchemy and Psycopg 3 for Neon PostgreSQL connectivity
 - Python's standard-library HTTP client for GitHub REST API requests
 - Uvicorn as the ASGI development and production server
 
@@ -19,11 +20,12 @@ GitHub repository.
 ```text
 app-platform-api/
 ├── app/
+│   ├── database.py        # PostgreSQL engine and request-scoped sessions
 │   ├── core/
 │   │   └── config.py       # Application settings and environment variables
 │   ├── routes/
 │   │   ├── github.py        # GitHub read and write endpoints
-│   │   └── health.py        # Health-check endpoint
+│   │   └── health.py        # Application and database health endpoints
 │   ├── services/
 │   │   └── github.py       # GitHub REST API client
 │   └── main.py             # FastAPI app, CORS, and route registration
@@ -101,6 +103,7 @@ Edit `.env` to configure the application:
 | `GITHUB_TOKEN` | Fine-grained GitHub Personal Access Token; keep this server-side | Empty |
 | `GITHUB_OWNER` | GitHub user or organization that owns the repository | Empty |
 | `GITHUB_REPOSITORY` | Configuration repository name | `app-ui-config` |
+| `DATABASE_URL` | Neon PostgreSQL connection string; retain `sslmode=require` | Empty |
 
 For Angular's local development server, keep
 `ALLOWED_ORIGINS=["http://localhost:4200"]`. To allow additional frontends,
@@ -109,8 +112,30 @@ include their full origins in the JSON array, for example
 Origins must include the scheme and must not include a path.
 
 Keep `.env` local; it is excluded from Git. `.env.example` contains development
-defaults and empty GitHub credential values, and is safe to commit. The GitHub
-token is used only by the backend and is never returned by its API.
+defaults and placeholders, and is safe to commit. Never commit your Neon
+connection string or GitHub credentials. The GitHub token is used only by the
+backend and is never returned by its API.
+
+## Set up Neon PostgreSQL
+
+1. Sign in to [Neon](https://neon.tech/) and create a project. Choose a region
+   close to your Render service when possible.
+2. In the Neon project dashboard, open **Connect**, select your database and
+   branch, and copy its connection string. Use the pooled connection option
+   when available for a web service, and retain `sslmode=require`.
+3. Add the URL as `DATABASE_URL` in the local `.env` file. The application
+   accepts Neon URLs beginning with either `postgresql://` or
+   `postgresql+psycopg://` and uses the Psycopg 3 driver.
+
+Never put a real connection string in `.env.example` or commit it to Git.
+
+### Configure Neon on Render
+
+In the Render dashboard, open your Web Service, go to **Environment**, and add
+an environment variable named `DATABASE_URL` with the connection string copied
+from Neon. Save the change and redeploy or restart the service. Render
+environment variables are read by the application using the same settings
+configuration as local environment variables.
 
 ## Run the FastAPI application
 
@@ -127,11 +152,16 @@ The API will be available at `http://127.0.0.1:8000`.
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | Check whether the API is running |
+| `GET` | `/health/db` | Check whether Neon PostgreSQL is reachable |
 | `GET` | `/api/github/repository` | Get basic information about the configured repository |
 | `GET` | `/api/github/branches` | List repository branches and latest commit IDs |
 | `GET` | `/api/github/files?branch=main&path=config.json` | Read a file from a branch |
 | `PUT` | `/api/github/files` | Create or update a JSON file on a branch |
 | `POST` | `/api/github/branches` | Create a branch from an existing branch |
+| `GET` | `/api/configurations/applications?branch=development` | List application folders |
+| `GET` | `/api/configurations/applications/app-1/files?branch=development` | List JSON configuration files for an application |
+| `GET` | `/api/configurations/applications/app-1/files/grid-config.json?branch=development` | Fetch an application configuration |
+| `PUT` | `/api/configurations/applications/app-1/files/grid-config.json` | Create or update an application configuration |
 
 Example response:
 
@@ -143,6 +173,22 @@ Example response:
 ```
 
 Swagger UI documentation: `http://127.0.0.1:8000/docs`
+
+Test the database endpoint after setting `DATABASE_URL` and starting the app:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health/db
+```
+
+Or use curl:
+
+```bash
+curl http://127.0.0.1:8000/health/db
+```
+
+A successful check returns `{"status":"healthy","database":"connected"}`. If
+the variable is missing or PostgreSQL cannot be reached, the endpoint responds
+with HTTP 503 and a safe error message.
 
 OpenAPI schema: `http://127.0.0.1:8000/openapi.json`
 

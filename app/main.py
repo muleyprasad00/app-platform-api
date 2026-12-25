@@ -4,8 +4,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+from app.routes.configuration import router as configuration_router
 from app.routes.github import router as github_router
-from app.routes.health import router as health_router
+from app.routes.health import database_router, router as health_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -20,6 +21,10 @@ app = FastAPI(
             "name": "github",
             "description": "Read and write access to the configured GitHub repository.",
         },
+        {
+            "name": "configuration",
+            "description": "Generic application configuration management.",
+        },
     ],
 )
 
@@ -32,4 +37,6 @@ app.add_middleware(
 )
 
 app.include_router(health_router, prefix="/api")
+app.include_router(database_router)
 app.include_router(github_router, prefix="/api")
+app.include_router(configuration_router, prefix="/api")

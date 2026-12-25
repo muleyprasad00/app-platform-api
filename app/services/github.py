@@ -200,6 +200,49 @@ def get_branches() -> list[dict[str, Any]]:
         page += 1
 
 
+def list_directory(branch: str, path: str = "") -> list[dict[str, Any]]:
+    """List files and directories at a repository-relative path."""
+    repository_url = _repository_url()
+    _get_branch(repository_url, branch)
+
+    if path:
+        normalized_path = _validate_directory_path(path)
+    else:
+        normalized_path = ""
+
+    url = f"{repository_url}/contents"
+    if normalized_path:
+        url = f"{url}/{quote(normalized_path, safe='/')}"
+    query = urlencode({"ref": branch})
+
+    try:
+        result = _request_json(f"{url}?{query}")
+    except GitHubServiceError as error:
+        if error.github_status_code == 404:
+            raise GitHubServiceError(
+                f"Directory '{normalized_path or '/'}' was not found on branch '{branch}'.",
+                404,
+            ) from None
+        raise
+
+    if not isinstance(result, list):
+        raise GitHubServiceError("GitHub returned invalid directory contents.", 502)
+
+    return [
+        {
+            "name": entry["name"],
+            "path": entry.get("path"),
+            "type": entry["type"],
+            "sha": entry.get("sha"),
+            "size": entry.get("size"),
+        }
+        for entry in result
+        if isinstance(entry, dict)
+        and isinstance(entry.get("name"), str)
+        and isinstance(entry.get("type"), str)
+    ]
+
+
 def _file_url(repository_url: str, path: str) -> str:
     encoded_path = quote(path, safe="/")
     return f"{repository_url}/contents/{encoded_path}"
@@ -217,6 +260,21 @@ def _validate_file_path(path: str) -> str:
     ):
         raise GitHubServiceError(
             "File path must be a non-empty repository-relative path.", 400
+        )
+    return normalized_path
+
+
+def _validate_directory_path(path: str) -> str:
+    """Normalize a directory path while rejecting traversal-like segments."""
+    normalized_path = path
+    if (
+        normalized_path.startswith("/")
+        or normalized_path.endswith("/")
+        or "\\" in normalized_path
+        or any(part in {"", ".", ".."} for part in normalized_path.split("/"))
+    ):
+        raise GitHubServiceError(
+            "Directory path must be a repository-relative path.", 400
         )
     return normalized_path
 
