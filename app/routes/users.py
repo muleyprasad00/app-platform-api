@@ -44,6 +44,7 @@ class ApplicationSummary(BaseModel):
     id: int
     app_id: str
     name: str
+    launch_url: Optional[str]
     is_active: bool
     is_default: bool
 

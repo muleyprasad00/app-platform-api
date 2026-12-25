@@ -15,6 +15,7 @@ router = APIRouter(prefix="/applications", tags=["applications"])
 class ApplicationCreate(BaseModel):
     app_id: str = Field(min_length=1, max_length=255)
     name: str = Field(min_length=1, max_length=255)
+    launch_url: Optional[str] = Field(default=None, max_length=2048)
     is_active: bool = True
     is_default: bool = False
 
@@ -22,6 +23,7 @@ class ApplicationCreate(BaseModel):
 class ApplicationUpdate(BaseModel):
     app_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
     name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    launch_url: Optional[str] = Field(default=None, max_length=2048)
     is_active: Optional[bool] = None
     is_default: Optional[bool] = None
 
@@ -30,6 +32,7 @@ class ApplicationResponse(BaseModel):
     id: int
     app_id: str
     name: str
+    launch_url: Optional[str]
     is_active: bool
     is_default: bool
 

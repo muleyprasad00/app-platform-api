@@ -80,9 +80,16 @@ def test_create_app_assign_user_and_fetch_accessible_apps():
     app_response = client.post(
         "/applications",
         headers=auth(token),
-        json={"app_id": "sales", "name": "Sales", "is_active": True, "is_default": False},
+        json={
+            "app_id": "sales",
+            "name": "Sales",
+            "launch_url": "https://sales.example.com",
+            "is_active": True,
+            "is_default": False,
+        },
     )
     assert app_response.status_code == 201
+    assert app_response.json()["launch_url"] == "https://sales.example.com"
 
     user_response = client.post(
         "/users",
@@ -103,6 +110,7 @@ def test_create_app_assign_user_and_fetch_accessible_apps():
     )
     assert assigned.status_code == 200
     assert [item["app_id"] for item in assigned.json()] == ["sales"]
+    assert assigned.json()[0]["launch_url"] == "https://sales.example.com"
 
     user_token = login("user@example.com", "password123")
     accessible = client.get("/applications", headers=auth(user_token))
@@ -166,6 +174,33 @@ def test_application_can_be_created_as_default():
     assert [item["app_id"] for item in applications if item["is_default"]] == ["sales"]
 
 
+def test_application_launch_url_can_be_updated_and_cleared():
+    token = login()
+    created = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "sales", "name": "Sales"},
+    )
+    assert created.status_code == 201
+    assert created.json()["launch_url"] is None
+
+    response = client.put(
+        "/applications/sales",
+        headers=auth(token),
+        json={"launch_url": "https://sales.example.com"},
+    )
+    assert response.status_code == 200
+    assert response.json()["launch_url"] == "https://sales.example.com"
+
+    response = client.put(
+        "/applications/sales",
+        headers=auth(token),
+        json={"launch_url": None},
+    )
+    assert response.status_code == 200
+    assert response.json()["launch_url"] is None
+
+
 def test_non_member_cannot_access_or_update_application():
     token = login()
     sales = client.post(
@@ -223,6 +258,7 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path):
     migration_engine = get_engine()
     inspector = inspect(migration_engine)
     assert {"users", "applications", "user_app_assignments", "app_configs"}.issubset(set(inspector.get_table_names()))
+    assert "launch_url" in {column["name"] for column in inspector.get_columns("applications")}
 
     command.downgrade(config, "base")
     inspector = inspect(migration_engine)

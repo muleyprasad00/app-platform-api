@@ -511,7 +511,7 @@ Create an application and assign it to a user:
 curl -X POST http://127.0.0.1:8000/applications \
   -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"app_id":"sales","name":"Sales","is_active":true,"is_default":false}'
+  -d '{"app_id":"sales","name":"Sales","launch_url":"https://sales.example.com","is_active":true,"is_default":false}'
 
 curl -X POST http://127.0.0.1:8000/users \
   -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
@@ -541,9 +541,9 @@ Application endpoints:
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/applications` | List accessible applications |
-| `POST` | `/applications` | Admin creates an application |
+| `POST` | `/applications` | Admin creates an application, optionally with a launch URL |
 | `GET` | `/applications/{app_id}` | Get an application |
-| `PUT` | `/applications/{app_id}` | Admin updates an application or default status |
+| `PUT` | `/applications/{app_id}` | Admin updates an application, launch URL, or default status |
 | `DELETE` | `/applications/{app_id}` | Admin deletes a non-default application |
 | `GET` | `/applications/{app_id}/config` | Read a database-backed JSON configuration |
 | `PUT` | `/applications/{app_id}/config` | Update a database-backed JSON configuration |
