@@ -73,6 +73,7 @@ def create_application(request: ApplicationCreate, db: Session = Depends(get_db)
             raise HTTPException(status_code=400, detail="The default application must be active")
         for existing in db.scalars(select(Application).where(Application.is_default.is_(True))).all():
             existing.is_default = False
+        db.flush()
     application = Application(**request.model_dump())
     db.add(application)
     db.flush()
@@ -111,6 +112,7 @@ def update_application(app_id: str, request: ApplicationUpdate, db: Session = De
             raise HTTPException(status_code=400, detail="The default application must be active")
         for existing in db.scalars(select(Application).where(Application.is_default.is_(True), Application.id != application.id)).all():
             existing.is_default = False
+        db.flush()
     if updates.get("is_active") is False and application.is_default:
         raise HTTPException(status_code=400, detail="The default application must remain active")
     if updates.get("is_default") is False:

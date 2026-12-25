@@ -126,6 +126,46 @@ def test_default_app_is_accessible_and_config_round_trip():
     assert response.json()["config"] == {"theme": "dark", "pageSize": 25}
 
 
+def test_existing_application_can_become_default():
+    token = login()
+    created = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "sales", "name": "Sales", "is_active": True},
+    )
+    assert created.status_code == 201
+
+    response = client.put(
+        "/applications/sales",
+        headers=auth(token),
+        json={"is_default": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_default"] is True
+    applications = {
+        item["app_id"]: item
+        for item in client.get("/applications", headers=auth(token)).json()
+    }
+    assert applications["default"]["is_default"] is False
+    assert applications["sales"]["is_default"] is True
+
+
+def test_application_can_be_created_as_default():
+    token = login()
+
+    response = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "sales", "name": "Sales", "is_active": True, "is_default": True},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["is_default"] is True
+    applications = client.get("/applications", headers=auth(token)).json()
+    assert [item["app_id"] for item in applications if item["is_default"]] == ["sales"]
+
+
 def test_non_member_cannot_access_or_update_application():
     token = login()
     sales = client.post(
