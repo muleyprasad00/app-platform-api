@@ -16,7 +16,7 @@ class DatabaseConfigurationError(RuntimeError):
 
 
 def _get_database_url() -> str:
-    """Return a Psycopg 3 URL from the configured PostgreSQL connection string."""
+    """Return a SQLAlchemy URL from the configured database connection string."""
     database_url = settings.database_url
     if not database_url or not database_url.strip():
         raise DatabaseConfigurationError("DATABASE_URL is not configured.")
@@ -27,9 +27,11 @@ def _get_database_url() -> str:
         return database_url.replace("postgresql://", "postgresql+psycopg://", 1)
     if database_url.startswith("postgresql+psycopg://"):
         return database_url
+    if database_url.startswith("sqlite://"):
+        return database_url
 
     raise DatabaseConfigurationError(
-        "DATABASE_URL must use a PostgreSQL connection URL."
+        "DATABASE_URL must use a PostgreSQL or SQLite connection URL."
     )
 
 
@@ -37,7 +39,9 @@ def _get_database_url() -> str:
 def get_engine() -> Engine:
     """Create and reuse the application-wide SQLAlchemy engine."""
     try:
-        return create_engine(_get_database_url(), pool_pre_ping=True)
+        database_url = _get_database_url()
+        connect_args = {"check_same_thread": False} if database_url.startswith("sqlite://") else {}
+        return create_engine(database_url, pool_pre_ping=True, connect_args=connect_args)
     except (ImportError, SQLAlchemyError) as exc:
         raise DatabaseConfigurationError(
             "DATABASE_URL is invalid or the PostgreSQL driver is unavailable."

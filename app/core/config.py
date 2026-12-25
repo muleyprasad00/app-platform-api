@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     github_owner: str = ""
     github_repository: str = ""
     database_url: Optional[str] = None
+    jwt_secret: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_expiration_minutes: int = 60
+    admin_name: str = "Administrator"
+    admin_email: str = ""
+    admin_password: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

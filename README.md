@@ -6,6 +6,8 @@ App Platform API is a small FastAPI backend that exposes a health check and
 endpoints for reading and updating JSON configuration files in a configured
 GitHub repository.
 
+UI configuration is stored in PostgreSQL JSONB. GitHub endpoints remain available for repository operations, but they are not the source of truth for UI configuration.
+
 ## Technology stack
 
 - Python 3.9+
@@ -461,3 +463,105 @@ secret value; do not put it in source code or a frontend environment file.
 - Open `https://<your-render-service>.onrender.com/docs` to confirm Swagger UI
   loads. This project does not define a root endpoint, so use `/api/health` as
   the service response check.
+
+## Authentication and database configuration
+
+Set these environment variables before starting the API:
+
+| Variable | Description |
+| --- | --- |
+| `DATABASE_URL` | Neon PostgreSQL connection string |
+| `JWT_SECRET` | Private, randomly generated JWT signing secret |
+| `JWT_ALGORITHM` | JWT algorithm (default: `HS256`) |
+| `JWT_EXPIRATION_MINUTES` | Access-token lifetime in minutes |
+| `ADMIN_EMAIL` | Initial administrator email used at startup |
+| `ADMIN_PASSWORD` | Initial administrator password used at startup; choose a strong value |
+| `ADMIN_NAME` | Initial administrator display name |
+
+Run database migrations before starting the API:
+
+```powershell
+alembic upgrade head
+```
+
+On startup, the API creates a `default` application if needed and creates the
+configured administrator once. It does not provide public registration.
+
+Authentication endpoints:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/auth/login` | Login with email and password; returns a bearer token |
+| `GET` | `/auth/me` | Return the authenticated user |
+
+Example login and authenticated request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"your-admin-password"}'
+
+curl http://127.0.0.1:8000/auth/me \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+```
+
+Create an application and assign it to a user:
+
+```bash
+curl -X POST http://127.0.0.1:8000/applications \
+  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"app_id":"sales","name":"Sales","is_active":true,"is_default":false}'
+
+curl -X POST http://127.0.0.1:8000/users \
+  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Sales User","email":"sales@example.com","password":"password123","role":"user","application_ids":[2]}'
+```
+
+Fetch accessible applications and read or update configuration:
+
+```bash
+curl http://127.0.0.1:8000/applications \
+  -H "Authorization: Bearer YOUR_USER_TOKEN"
+
+curl http://127.0.0.1:8000/applications/sales/config \
+  -H "Authorization: Bearer YOUR_USER_TOKEN"
+
+curl -X PUT http://127.0.0.1:8000/applications/sales/config \
+  -H "Authorization: Bearer YOUR_USER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"config":{"theme":"dark","pageSize":25}}'
+```
+
+The default application is automatically accessible to every active authenticated user. Non-default applications require an explicit assignment. Configuration values must be JSON objects; malformed or non-object values are rejected with HTTP 422.
+
+Application endpoints:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/applications` | List accessible applications |
+| `POST` | `/applications` | Admin creates an application |
+| `GET` | `/applications/{app_id}` | Get an application |
+| `PUT` | `/applications/{app_id}` | Admin updates an application or default status |
+| `DELETE` | `/applications/{app_id}` | Admin deletes a non-default application |
+| `GET` | `/applications/{app_id}/config` | Read a database-backed JSON configuration |
+| `PUT` | `/applications/{app_id}/config` | Update a database-backed JSON configuration |
+
+User endpoints:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/users` | Admin lists users |
+| `POST` | `/users` | Admin creates a user and assignments |
+| `GET` | `/users/{user_id}` | Admin retrieves a user |
+| `PUT` | `/users/{user_id}` | Admin updates a user and application assignments |
+| `DELETE` | `/users/{user_id}` | Admin deletes a user |
+| `GET` | `/users/{user_id}/applications` | Admin lists a user's assigned applications |
+
+Send authenticated requests with `Authorization: Bearer <access-token>`.
+The default application is accessible to every active authenticated user.
+Non-admin users need an explicit assignment for other applications.
+Configurations are validated as JSON objects and versions increment after each
+successful update. PostgreSQL JSONB is the source of truth; GitHub integration
+is unrelated to this storage.
