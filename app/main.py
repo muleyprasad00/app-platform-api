@@ -1,7 +1,10 @@
 """Application entry point for the App Platform API."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+import alembic.config
+from alembic import command
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
@@ -20,8 +23,13 @@ from app.routes.users import router as users_router
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Create the initial default application and bootstrap administrator if configured."""
+    """Apply database migrations and bootstrap the platform on startup."""
     try:
+        alembic_config = alembic.config.Config(
+            str(Path(__file__).resolve().parents[1] / "alembic.ini")
+        )
+        command.upgrade(alembic_config, "head")
+
         db = get_session_factory()()
         try:
             if db.scalar(select(Application).where(Application.is_default.is_(True))) is None:
