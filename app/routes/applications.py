@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_admin
 from app.database import get_db
-from app.models import Application, AppConfig, User
+from app.models import Application, User
+from app.services.configuration import get_configuration, save_configuration
+from app.services.github import GitHubServiceError, get_repository
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -39,15 +41,16 @@ class ApplicationResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class ConfigResponse(BaseModel):
+class ApplicationConfigResponse(BaseModel):
     application_id: str
-    config: dict
-    version: int
-    updated_at: Optional[object] = None
+    config: dict[str, Any]
+    sha: Optional[str] = None
+    operation: Optional[Literal["created", "updated"]] = None
+    commit_sha: Optional[str] = None
 
 
-class ConfigUpdate(BaseModel):
-    config: dict
+class ApplicationConfigUpdate(BaseModel):
+    config: dict[str, Any]
 
 
 def get_application(db: Session, app_id: str) -> Application:
@@ -67,6 +70,63 @@ def can_access_application(db: Session, user: User, application: Application) ->
     return application in user.applications
 
 
+@router.get("/{app_id}/config", response_model=ApplicationConfigResponse)
+def read_application_config(
+    app_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ApplicationConfigResponse:
+    application = get_application(db, app_id)
+    if not can_access_application(db, current_user, application):
+        raise HTTPException(status_code=403, detail="Application access denied")
+
+    try:
+        branch = get_repository()["default_branch"]
+        config_file = get_configuration(app_id, "ui-config.json", branch)
+    except GitHubServiceError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from None
+
+    return ApplicationConfigResponse(
+        application_id=app_id,
+        config=config_file["content"],
+        sha=config_file.get("sha"),
+    )
+
+
+@router.put(
+    "/{app_id}/config",
+    response_model=ApplicationConfigResponse,
+    dependencies=[Depends(require_admin)],
+)
+def update_application_config(
+    app_id: str,
+    request: ApplicationConfigUpdate,
+    db: Session = Depends(get_db),
+) -> ApplicationConfigResponse:
+    application = get_application(db, app_id)
+    if not application.is_active:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    try:
+        branch = get_repository()["default_branch"]
+        result = save_configuration(
+            app_id,
+            "ui-config.json",
+            branch,
+            request.config,
+            f"Update {app_id} UI configuration",
+        )
+    except GitHubServiceError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from None
+
+    return ApplicationConfigResponse(
+        application_id=app_id,
+        config=request.config,
+        operation=result["operation"],
+        commit_sha=result.get("commit_sha"),
+    )
+
+
 @router.post("", response_model=ApplicationResponse, dependencies=[Depends(require_admin)], status_code=201)
 def create_application(request: ApplicationCreate, db: Session = Depends(get_db)) -> Application:
     if db.scalar(select(Application).where(Application.app_id == request.app_id)):
@@ -79,8 +139,6 @@ def create_application(request: ApplicationCreate, db: Session = Depends(get_db)
         db.flush()
     application = Application(**request.model_dump())
     db.add(application)
-    db.flush()
-    db.add(AppConfig(application_id=application.id, config={}, version=1))
     db.commit()
     db.refresh(application)
     return application
@@ -135,41 +193,3 @@ def delete_application(app_id: str, db: Session = Depends(get_db)) -> None:
         raise HTTPException(status_code=400, detail="The default application cannot be deleted")
     db.delete(application)
     db.commit()
-
-
-@router.get("/{app_id}/config", response_model=ConfigResponse)
-def read_config(app_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> dict:
-    application = get_application(db, app_id)
-    if not can_access_application(db, current_user, application):
-        raise HTTPException(status_code=403, detail="Application access denied")
-    app_config = db.scalar(select(AppConfig).where(AppConfig.application_id == application.id))
-    if app_config is None:
-        app_config = AppConfig(application_id=application.id, config={}, version=1)
-        db.add(app_config)
-        db.commit()
-        db.refresh(app_config)
-    return {"application_id": app_id, "config": app_config.config, "version": app_config.version, "updated_at": app_config.updated_at}
-
-
-@router.put("/{app_id}/config", response_model=ConfigResponse)
-def update_config(app_id: str, request: ConfigUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> dict:
-    application = get_application(db, app_id)
-    if not can_access_application(db, current_user, application):
-        raise HTTPException(status_code=403, detail="Application access denied")
-
-    try:
-        import json
-        json.dumps(request.config, allow_nan=False)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=422, detail="Configuration must be valid JSON") from None
-
-    app_config = db.scalar(select(AppConfig).where(AppConfig.application_id == application.id))
-    if app_config is None:
-        app_config = AppConfig(application_id=application.id, config=request.config, version=1)
-    else:
-        app_config.config = request.config
-        app_config.version += 1
-    db.add(app_config)
-    db.commit()
-    db.refresh(app_config)
-    return {"application_id": app_id, "config": app_config.config, "version": app_config.version, "updated_at": app_config.updated_at}

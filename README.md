@@ -6,7 +6,14 @@ App Platform API is a small FastAPI backend that exposes a health check and
 endpoints for reading and updating JSON configuration files in a configured
 GitHub repository.
 
-UI configuration is stored in PostgreSQL JSONB. GitHub endpoints remain available for repository operations, but they are not the source of truth for UI configuration.
+Application registration and user assignments are stored in PostgreSQL. UI
+configuration is stored in the configured UI configuration GitHub repository,
+one `ui-config.json` file per application folder. The API serves those files
+through the existing configuration endpoints; no application-specific UI
+configuration is embedded in API code. Configuration writes and GitHub
+management endpoints require an administrator account. Reading an
+application's UI configuration also enforces the existing application-access
+rules.
 
 ## Technology stack
 
@@ -197,9 +204,9 @@ OpenAPI schema: `http://127.0.0.1:8000/openapi.json`
 ReDoc documentation: `http://127.0.0.1:8000/redoc`
 
 In Swagger UI, expand a GitHub endpoint, select **Try it out**, enter any
-required query parameters or request body, and select **Execute**. The GitHub
-routes use the repository and token configured on the server; no token is sent
-by the browser.
+required query parameters or request body, and select **Execute**. GitHub
+management routes require an administrator access token. The GitHub personal
+access token remains configured on the server and is never sent by the browser.
 
 Example requests:
 
@@ -528,13 +535,13 @@ curl http://127.0.0.1:8000/applications \
 curl http://127.0.0.1:8000/applications/sales/config \
   -H "Authorization: Bearer YOUR_USER_TOKEN"
 
-curl -X PUT http://127.0.0.1:8000/applications/sales/config \
+curl -X PUT http://127.0.0.1:8000/api/configurations/applications/sales/files/ui-config.json \
   -H "Authorization: Bearer YOUR_USER_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"config":{"theme":"dark","pageSize":25}}'
+  -d '{"content":{"application":{"name":"Sales"},"layout":{"type":"sidebar"},"defaultLandingPage":"home","navigation":[{"id":"home","label":"Home","route":"home","pageType":"content"}]},"message":"Update Sales UI configuration"}'
 ```
 
-The default application is automatically accessible to every active authenticated user. Non-default applications require an explicit assignment. Configuration values must be JSON objects; malformed or non-object values are rejected with HTTP 422.
+The default application is automatically accessible to every active authenticated user. Non-default applications require an explicit assignment. UI configurations are JSON files in the configured repository and can be read only by users with application access.
 
 Application endpoints:
 
@@ -543,10 +550,11 @@ Application endpoints:
 | `GET` | `/applications` | List accessible applications |
 | `POST` | `/applications` | Admin creates an application, optionally with a launch URL |
 | `GET` | `/applications/{app_id}` | Get an application |
+| `GET` | `/applications/{app_id}/config` | Read its `ui-config.json` from the configured GitHub repository; requires application access |
+| `PUT` | `/applications/{app_id}/config` | Create or update its `ui-config.json` in the configured GitHub repository; admin only |
 | `PUT` | `/applications/{app_id}` | Admin updates an application, launch URL, or default status |
 | `DELETE` | `/applications/{app_id}` | Admin deletes a non-default application |
-| `GET` | `/applications/{app_id}/config` | Read a database-backed JSON configuration |
-| `PUT` | `/applications/{app_id}/config` | Update a database-backed JSON configuration |
+| `PUT` | `/api/configurations/applications/{app_id}/files/ui-config.json` | Write UI configuration to the configured repository; admin only |
 
 User endpoints:
 
@@ -562,6 +570,6 @@ User endpoints:
 Send authenticated requests with `Authorization: Bearer <access-token>`.
 The default application is accessible to every active authenticated user.
 Non-admin users need an explicit assignment for other applications.
-Configurations are validated as JSON objects and versions increment after each
-successful update. PostgreSQL JSONB is the source of truth; GitHub integration
-is unrelated to this storage.
+UI configuration files are stored in the configured GitHub repository, one
+`ui-config.json` file in each application folder; PostgreSQL stores application
+registration and user assignments.

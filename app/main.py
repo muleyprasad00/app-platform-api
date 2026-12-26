@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.auth import hash_password
 from app.core.config import settings
 from app.database import get_session_factory
-from app.models import Application, AppConfig, User
+from app.models import Application, User
 from app.routes.applications import router as applications_router
 from app.routes.auth import router as auth_router
 from app.routes.configuration import router as configuration_router
@@ -20,10 +20,9 @@ from app.routes.github import router as github_router
 from app.routes.health import database_router, router as health_router
 from app.routes.users import router as users_router
 
-
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Apply database migrations and bootstrap the platform on startup."""
+    """Apply database migrations and bootstrap the generic default application."""
     try:
         alembic_config = alembic.config.Config(
             str(Path(__file__).resolve().parents[1] / "alembic.ini")
@@ -32,16 +31,19 @@ async def lifespan(_: FastAPI):
 
         db = get_session_factory()()
         try:
-            if db.scalar(select(Application).where(Application.is_default.is_(True))) is None:
+            default_app = db.scalar(
+                select(Application).where(Application.is_default.is_(True))
+            )
+            if default_app is None:
                 default_app = db.scalar(select(Application).where(Application.app_id == "default"))
                 if default_app is None:
                     default_app = Application(app_id="default", name="Default Application", is_active=True, is_default=True)
                     db.add(default_app)
                     db.flush()
-                    db.add(AppConfig(application_id=default_app.id, config={}, version=1))
                 else:
                     default_app.is_default = True
-                db.commit()
+
+            db.commit()
 
             if settings.admin_email and settings.admin_password:
                 email = settings.admin_email.lower()

@@ -2,9 +2,14 @@
 
 from typing import Any, Literal, NoReturn, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from app.auth import get_current_user, require_admin
+from app.database import get_db
+from app.models import User
+from app.routes.applications import can_access_application, get_application
 from app.services.configuration import (
     get_configuration,
     list_applications,
@@ -69,8 +74,9 @@ def read_applications(
         default=None,
         description="Branch name. Uses the repository default branch when omitted.",
     ),
+    _: User = Depends(require_admin),
 ) -> list[str]:
-    """List top-level application folders in the configuration repository."""
+    """List top-level application folders for administrators."""
     try:
         selected_branch = _resolve_branch(branch)
         return list_applications(selected_branch)
@@ -81,6 +87,7 @@ def read_applications(
 @router.get(
     "/configurations/applications/{application}/files",
     summary="List application configuration files",
+    dependencies=[Depends(require_admin)],
 )
 def read_configuration_files(
     application: str,
@@ -108,13 +115,16 @@ def read_configuration(
         default=None,
         description="Branch name. Uses the repository default branch when omitted.",
     ),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> ConfigurationResponse:
-    """Fetch and decode a configuration JSON object."""
+    """Fetch configuration only when the user may access the application."""
     try:
+        app_record = get_application(db, application)
+        if not can_access_application(db, current_user, app_record):
+            raise HTTPException(status_code=403, detail="Application access denied")
         selected_branch = _resolve_branch(branch)
-        return ConfigurationResponse(
-            **get_configuration(application, filename, selected_branch)
-        )
+        return ConfigurationResponse(**get_configuration(application, filename, selected_branch))
     except GitHubServiceError as error:
         _raise_http_error(error)
 
@@ -122,6 +132,7 @@ def read_configuration(
 @router.put(
     "/configurations/applications/{application}/files/{filename}",
     summary="Save or update an application configuration",
+    dependencies=[Depends(require_admin)],
 )
 def write_configuration(
     application: str,
