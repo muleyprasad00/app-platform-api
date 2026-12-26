@@ -1,11 +1,10 @@
-import json
 from pathlib import Path
 
 import alembic.config
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -14,7 +13,6 @@ from app.core.config import settings
 from app.database import get_db, get_engine, get_session_factory
 from app.main import app
 from app.models import Application, AppConfig, Base, User, UserAppAssignment
-from app.routes import applications as application_routes
 
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -22,22 +20,7 @@ Base.metadata.create_all(bind=engine)
 
 
 @pytest.fixture(autouse=True)
-def reset_database(monkeypatch):
-    monkeypatch.setattr(application_routes, "get_repository", lambda: {"default_branch": "main"})
-    monkeypatch.setattr(application_routes, "list_configuration_files", lambda application, branch: [])
-    def save_configuration(application, filename, branch, content, message):
-        try:
-            json.dumps(content, allow_nan=False)
-        except (TypeError, ValueError):
-            raise application_routes.GitHubServiceError(
-                "Content must be valid JSON.", 422
-            ) from None
-        return {
-            "operation": "created",
-            "commit_sha": "test-commit",
-        }
-
-    monkeypatch.setattr(application_routes, "save_configuration", save_configuration)
+def reset_database():
     db = TestingSessionLocal()
     db.query(UserAppAssignment).delete()
     db.query(AppConfig).delete()
@@ -135,50 +118,24 @@ def test_create_app_assign_user_and_fetch_accessible_apps():
     assert {item["app_id"] for item in accessible.json()} == {"default", "sales"}
 
 
-def test_create_application_initializes_config_repo_file(monkeypatch):
-    writes = []
-    monkeypatch.setattr(
-        application_routes,
-        "save_configuration",
-        lambda application, filename, branch, content, message: writes.append(
-            (application, filename, branch, content)
+def test_create_application_initializes_database_config():
+    token = login()
+    response = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "inventory", "name": "Inventory"},
+    )
+
+    assert response.status_code == 201
+    with TestingSessionLocal() as db:
+        application = db.scalar(
+            select(Application).where(Application.app_id == "inventory")
         )
-        or {"operation": "created", "commit_sha": "test-commit"},
-    )
-
-    token = login()
-    response = client.post(
-        "/applications",
-        headers=auth(token),
-        json={"app_id": "inventory", "name": "Inventory"},
-    )
-
-    assert response.status_code == 201
-    assert writes == [("inventory", "config.json", "main", {})]
-
-
-def test_create_application_preserves_existing_config_repo_file(monkeypatch):
-    writes = []
-    monkeypatch.setattr(
-        application_routes,
-        "list_configuration_files",
-        lambda application, branch: ["config.json"],
-    )
-    monkeypatch.setattr(
-        application_routes,
-        "save_configuration",
-        lambda *args: writes.append(args),
-    )
-
-    token = login()
-    response = client.post(
-        "/applications",
-        headers=auth(token),
-        json={"app_id": "inventory", "name": "Inventory"},
-    )
-
-    assert response.status_code == 201
-    assert writes == []
+        config = db.scalar(
+            select(AppConfig).where(AppConfig.application_id == application.id)
+        )
+        assert config.config == {}
+        assert config.version == 1
 
 
 def test_user_default_application_must_be_assigned_or_platform_default():
@@ -222,26 +179,7 @@ def test_user_default_application_must_be_assigned_or_platform_default():
     assert invalid_update.status_code == 422
 
 
-def test_default_app_config_uses_config_json_for_read_and_write(monkeypatch):
-    calls = []
-
-    monkeypatch.setattr(
-        application_routes,
-        "get_repository",
-        lambda: {"default_branch": "main"},
-    )
-
-    def fake_get_configuration(application, filename, branch):
-        calls.append(("get", application, filename, branch))
-        return {"content": {"theme": "light"}, "sha": "abc123"}
-
-    def fake_save_configuration(application, filename, branch, config, message):
-        calls.append(("save", application, filename, branch))
-        return {"operation": "updated", "commit_sha": "def456"}
-
-    monkeypatch.setattr(application_routes, "get_configuration", fake_get_configuration)
-    monkeypatch.setattr(application_routes, "save_configuration", fake_save_configuration)
-
+def test_application_config_reads_and_writes_database():
     token = login()
     get_response = client.get("/applications/default/config", headers=auth(token))
     put_response = client.put(
@@ -252,15 +190,15 @@ def test_default_app_config_uses_config_json_for_read_and_write(monkeypatch):
 
     assert get_response.status_code == 200
     assert get_response.json()["config"] == {"theme": "light"}
-    assert get_response.json()["sha"] == "abc123"
+    assert get_response.json()["version"] == 1
     assert put_response.status_code == 200
-    assert put_response.json()["operation"] == "updated"
     assert put_response.json()["config"] == {"theme": "dark", "pageSize": 25}
-    assert put_response.json()["commit_sha"] == "def456"
-    assert calls == [
-        ("get", "default", "config.json", "main"),
-        ("save", "default", "config.json", "main"),
-    ]
+    assert put_response.json()["version"] == 2
+
+    persisted_response = client.get("/applications/default/config", headers=auth(token))
+    assert persisted_response.status_code == 200
+    assert persisted_response.json()["config"] == {"theme": "dark", "pageSize": 25}
+    assert persisted_response.json()["version"] == 2
 
 
 def test_existing_application_can_become_default():

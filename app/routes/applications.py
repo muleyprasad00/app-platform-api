@@ -1,4 +1,6 @@
-from typing import Any, Literal, Optional
+import json
+from datetime import datetime
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -7,16 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_admin
 from app.database import get_db
-from app.models import Application, User
-from app.services.configuration import (
-    get_configuration,
-    list_configuration_files,
-    save_configuration,
-)
-from app.services.github import GitHubServiceError, get_repository
+from app.models import AppConfig, Application, User
 
 router = APIRouter(prefix="/applications", tags=["applications"])
-APPLICATION_CONFIG_FILENAME = "config.json"
 
 
 class ApplicationCreate(BaseModel):
@@ -49,9 +44,8 @@ class ApplicationResponse(BaseModel):
 class ApplicationConfigResponse(BaseModel):
     application_id: str
     config: dict[str, Any]
-    sha: Optional[str] = None
-    operation: Optional[Literal["created", "updated"]] = None
-    commit_sha: Optional[str] = None
+    version: int
+    updated_at: Optional[datetime] = None
 
 
 class ApplicationConfigUpdate(BaseModel):
@@ -75,6 +69,18 @@ def can_access_application(db: Session, user: User, application: Application) ->
     return application in user.applications
 
 
+def get_or_create_application_config(db: Session, application: Application) -> AppConfig:
+    app_config = db.scalar(
+        select(AppConfig).where(AppConfig.application_id == application.id)
+    )
+    if app_config is None:
+        app_config = AppConfig(application_id=application.id, config={}, version=1)
+        db.add(app_config)
+        db.commit()
+        db.refresh(app_config)
+    return app_config
+
+
 @router.get("/{app_id}/config", response_model=ApplicationConfigResponse)
 def read_application_config(
     app_id: str,
@@ -85,16 +91,12 @@ def read_application_config(
     if not can_access_application(db, current_user, application):
         raise HTTPException(status_code=403, detail="Application access denied")
 
-    try:
-        branch = get_repository()["default_branch"]
-        config_file = get_configuration(app_id, APPLICATION_CONFIG_FILENAME, branch)
-    except GitHubServiceError as error:
-        raise HTTPException(status_code=error.status_code, detail=error.message) from None
-
+    app_config = get_or_create_application_config(db, application)
     return ApplicationConfigResponse(
         application_id=app_id,
-        config=config_file["content"],
-        sha=config_file.get("sha"),
+        config=app_config.config,
+        version=app_config.version,
+        updated_at=app_config.updated_at,
     )
 
 
@@ -113,22 +115,31 @@ def update_application_config(
         raise HTTPException(status_code=404, detail="Application not found")
 
     try:
-        branch = get_repository()["default_branch"]
-        result = save_configuration(
-            app_id,
-            APPLICATION_CONFIG_FILENAME,
-            branch,
-            request.config,
-            f"Update {app_id} UI configuration",
+        json.dumps(request.config, allow_nan=False)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Configuration must be valid JSON") from None
+
+    app_config = db.scalar(
+        select(AppConfig).where(AppConfig.application_id == application.id)
+    )
+    if app_config is None:
+        app_config = AppConfig(
+            application_id=application.id,
+            config=request.config,
+            version=1,
         )
-    except GitHubServiceError as error:
-        raise HTTPException(status_code=error.status_code, detail=error.message) from None
+    else:
+        app_config.config = request.config
+        app_config.version += 1
+    db.add(app_config)
+    db.commit()
+    db.refresh(app_config)
 
     return ApplicationConfigResponse(
         application_id=app_id,
-        config=request.config,
-        operation=result["operation"],
-        commit_sha=result.get("commit_sha"),
+        config=app_config.config,
+        version=app_config.version,
+        updated_at=app_config.updated_at,
     )
 
 
@@ -145,25 +156,7 @@ def create_application(request: ApplicationCreate, db: Session = Depends(get_db)
     application = Application(**request.model_dump())
     db.add(application)
     db.flush()
-    try:
-        branch = get_repository()["default_branch"]
-        try:
-            configuration_files = list_configuration_files(application.app_id, branch)
-        except GitHubServiceError as error:
-            if error.status_code != 404 or not error.message.startswith("Directory '"):
-                raise
-            configuration_files = []
-        if APPLICATION_CONFIG_FILENAME not in configuration_files:
-            save_configuration(
-                application.app_id,
-                APPLICATION_CONFIG_FILENAME,
-                branch,
-                {},
-                f"Initialize {application.app_id} configuration",
-            )
-    except GitHubServiceError as error:
-        db.rollback()
-        raise HTTPException(status_code=error.status_code, detail=error.message) from None
+    db.add(AppConfig(application_id=application.id, config={}, version=1))
     db.commit()
     db.refresh(application)
     return application
