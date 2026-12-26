@@ -18,7 +18,8 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=8)
     role: str = "user"
     is_active: bool = True
-    application_ids: list[int] = []
+    application_ids: list[int] = Field(default_factory=list)
+    default_application_id: Optional[int] = None
 
 
 class UserUpdate(BaseModel):
@@ -28,6 +29,7 @@ class UserUpdate(BaseModel):
     role: Optional[str] = None
     is_active: Optional[bool] = None
     application_ids: Optional[list[int]] = None
+    default_application_id: Optional[int] = None
 
 
 class UserResponse(BaseModel):
@@ -36,6 +38,7 @@ class UserResponse(BaseModel):
     email: str
     role: str
     is_active: bool
+    default_application_id: Optional[int] = None
 
     model_config = {"from_attributes": True}
 
@@ -65,6 +68,25 @@ def validate_assignments(db: Session, application_ids: list[int]) -> list[Applic
     return applications
 
 
+def validate_default_application(
+    db: Session,
+    application_id: Optional[int],
+    assigned_applications: list[Application],
+) -> None:
+    if application_id is None:
+        return
+
+    application = db.get(Application, application_id)
+    if application is None or not application.is_active:
+        raise HTTPException(status_code=404, detail="Default application was not found")
+    if application.is_default or application in assigned_applications:
+        return
+    raise HTTPException(
+        status_code=422,
+        detail="The default application must be assigned to the user or be the platform default",
+    )
+
+
 @router.post("", response_model=UserResponse, dependencies=[Depends(require_admin)], status_code=201)
 def create_user(request: UserCreate, db: Session = Depends(get_db)) -> User:
     validate_role(request.role)
@@ -72,6 +94,7 @@ def create_user(request: UserCreate, db: Session = Depends(get_db)) -> User:
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status_code=409, detail="Email already exists")
     applications = validate_assignments(db, request.application_ids)
+    validate_default_application(db, request.default_application_id, applications)
     user = User(
         name=request.name,
         email=email,
@@ -79,6 +102,7 @@ def create_user(request: UserCreate, db: Session = Depends(get_db)) -> User:
         role=request.role,
         is_active=request.is_active,
         applications=applications,
+        default_application_id=request.default_application_id,
     )
     db.add(user)
     db.commit()
@@ -117,11 +141,31 @@ def update_user(user_id: int, request: UserUpdate, db: Session = Depends(get_db)
     if "password" in updates:
         user.password_hash = hash_password(updates.pop("password"))
     application_ids = updates.pop("application_ids", None)
+    has_default_application = "default_application_id" in updates
+    default_application_id = updates.pop("default_application_id", None)
+    applications = (
+        validate_assignments(db, application_ids)
+        if application_ids is not None
+        else list(user.applications)
+    )
+    if (
+        application_ids is not None
+        and not has_default_application
+        and user.default_application_id is not None
+        and user.default_application_id
+        not in {application.id for application in applications}
+    ):
+        existing_default = db.get(Application, user.default_application_id)
+        if existing_default is None or not existing_default.is_default:
+            user.default_application_id = None
+    if has_default_application:
+        validate_default_application(db, default_application_id, applications)
     for field, value in updates.items():
         setattr(user, field, value)
     if application_ids is not None:
-        applications = validate_assignments(db, application_ids)
         user.applications = applications
+    if has_default_application:
+        user.default_application_id = default_application_id
     db.commit()
     db.refresh(user)
     return user

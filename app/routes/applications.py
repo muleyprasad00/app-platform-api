@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user, require_admin
 from app.database import get_db
 from app.models import Application, User
-from app.services.configuration import get_configuration, save_configuration
+from app.services.configuration import (
+    get_configuration,
+    list_configuration_files,
+    save_configuration,
+)
 from app.services.github import GitHubServiceError, get_repository
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -140,6 +144,26 @@ def create_application(request: ApplicationCreate, db: Session = Depends(get_db)
         db.flush()
     application = Application(**request.model_dump())
     db.add(application)
+    db.flush()
+    try:
+        branch = get_repository()["default_branch"]
+        try:
+            configuration_files = list_configuration_files(application.app_id, branch)
+        except GitHubServiceError as error:
+            if error.status_code != 404 or not error.message.startswith("Directory '"):
+                raise
+            configuration_files = []
+        if APPLICATION_CONFIG_FILENAME not in configuration_files:
+            save_configuration(
+                application.app_id,
+                APPLICATION_CONFIG_FILENAME,
+                branch,
+                {},
+                f"Initialize {application.app_id} configuration",
+            )
+    except GitHubServiceError as error:
+        db.rollback()
+        raise HTTPException(status_code=error.status_code, detail=error.message) from None
     db.commit()
     db.refresh(application)
     return application

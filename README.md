@@ -542,6 +542,7 @@ curl -X PUT http://127.0.0.1:8000/api/configurations/applications/sales/files/co
 ```
 
 The default application is automatically accessible to every active authenticated user. Non-default applications require an explicit assignment. UI configurations are JSON files in the configured repository and can be read only by users with application access.
+When an application is registered, the API creates its folder on the repository's default branch by adding an empty `config.json`. Each user may have a default application chosen from their assignments; users without an override use the platform default.
 
 Application endpoints:
 

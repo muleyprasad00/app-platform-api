@@ -1,3 +1,5 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -26,6 +28,7 @@ class UserResponse(BaseModel):
     email: str
     role: str
     is_active: bool
+    default_application_id: Optional[int] = None
 
     model_config = {"from_attributes": True}
 

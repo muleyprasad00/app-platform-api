@@ -1,4 +1,5 @@
-﻿from pathlib import Path
+import json
+from pathlib import Path
 
 import alembic.config
 import pytest
@@ -21,7 +22,22 @@ Base.metadata.create_all(bind=engine)
 
 
 @pytest.fixture(autouse=True)
-def reset_database():
+def reset_database(monkeypatch):
+    monkeypatch.setattr(application_routes, "get_repository", lambda: {"default_branch": "main"})
+    monkeypatch.setattr(application_routes, "list_configuration_files", lambda application, branch: [])
+    def save_configuration(application, filename, branch, content, message):
+        try:
+            json.dumps(content, allow_nan=False)
+        except (TypeError, ValueError):
+            raise application_routes.GitHubServiceError(
+                "Content must be valid JSON.", 422
+            ) from None
+        return {
+            "operation": "created",
+            "commit_sha": "test-commit",
+        }
+
+    monkeypatch.setattr(application_routes, "save_configuration", save_configuration)
     db = TestingSessionLocal()
     db.query(UserAppAssignment).delete()
     db.query(AppConfig).delete()
@@ -117,6 +133,93 @@ def test_create_app_assign_user_and_fetch_accessible_apps():
     accessible = client.get("/applications", headers=auth(user_token))
     assert accessible.status_code == 200
     assert {item["app_id"] for item in accessible.json()} == {"default", "sales"}
+
+
+def test_create_application_initializes_config_repo_file(monkeypatch):
+    writes = []
+    monkeypatch.setattr(
+        application_routes,
+        "save_configuration",
+        lambda application, filename, branch, content, message: writes.append(
+            (application, filename, branch, content)
+        )
+        or {"operation": "created", "commit_sha": "test-commit"},
+    )
+
+    token = login()
+    response = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "inventory", "name": "Inventory"},
+    )
+
+    assert response.status_code == 201
+    assert writes == [("inventory", "config.json", "main", {})]
+
+
+def test_create_application_preserves_existing_config_repo_file(monkeypatch):
+    writes = []
+    monkeypatch.setattr(
+        application_routes,
+        "list_configuration_files",
+        lambda application, branch: ["config.json"],
+    )
+    monkeypatch.setattr(
+        application_routes,
+        "save_configuration",
+        lambda *args: writes.append(args),
+    )
+
+    token = login()
+    response = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "inventory", "name": "Inventory"},
+    )
+
+    assert response.status_code == 201
+    assert writes == []
+
+
+def test_user_default_application_must_be_assigned_or_platform_default():
+    token = login()
+    sales = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "sales", "name": "Sales"},
+    ).json()
+    user = client.post(
+        "/users",
+        headers=auth(token),
+        json={
+            "name": "User",
+            "email": "user@example.com",
+            "password": "password123",
+            "role": "user",
+            "application_ids": [sales["id"]],
+            "default_application_id": sales["id"],
+        },
+    )
+
+    assert user.status_code == 201
+    assert user.json()["default_application_id"] == sales["id"]
+
+    user_token = login("user@example.com", "password123")
+    current_user = client.get("/auth/me", headers=auth(user_token))
+    assert current_user.json()["default_application_id"] == sales["id"]
+    assert client.get("/applications/sales", headers=auth(user_token)).status_code == 200
+
+    other = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "other", "name": "Other"},
+    ).json()
+    invalid_update = client.put(
+        f"/users/{user.json()['id']}",
+        headers=auth(token),
+        json={"default_application_id": other["id"]},
+    )
+    assert invalid_update.status_code == 422
 
 
 def test_default_app_config_uses_config_json_for_read_and_write(monkeypatch):
@@ -285,6 +388,7 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path):
     inspector = inspect(migration_engine)
     assert {"users", "applications", "user_app_assignments", "app_configs"}.issubset(set(inspector.get_table_names()))
     assert "launch_url" in {column["name"] for column in inspector.get_columns("applications")}
+    assert "default_application_id" in {column["name"] for column in inspector.get_columns("users")}
 
     command.downgrade(config, "base")
     inspector = inspect(migration_engine)
