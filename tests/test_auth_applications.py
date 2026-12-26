@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.database import get_db, get_engine, get_session_factory
 from app.main import app
 from app.models import Application, AppConfig, Base, User, UserAppAssignment
+from app.routes import applications as application_routes
 
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -118,20 +119,45 @@ def test_create_app_assign_user_and_fetch_accessible_apps():
     assert {item["app_id"] for item in accessible.json()} == {"default", "sales"}
 
 
-def test_default_app_is_accessible_and_config_round_trip():
-    token = login()
-    response = client.get("/applications/default/config", headers=auth(token))
-    assert response.status_code == 200
-    assert response.json()["config"] == {"theme": "light"}
+def test_default_app_config_uses_config_json_for_read_and_write(monkeypatch):
+    calls = []
 
-    response = client.put(
+    monkeypatch.setattr(
+        application_routes,
+        "get_repository",
+        lambda: {"default_branch": "main"},
+    )
+
+    def fake_get_configuration(application, filename, branch):
+        calls.append(("get", application, filename, branch))
+        return {"content": {"theme": "light"}, "sha": "abc123"}
+
+    def fake_save_configuration(application, filename, branch, config, message):
+        calls.append(("save", application, filename, branch))
+        return {"operation": "updated", "commit_sha": "def456"}
+
+    monkeypatch.setattr(application_routes, "get_configuration", fake_get_configuration)
+    monkeypatch.setattr(application_routes, "save_configuration", fake_save_configuration)
+
+    token = login()
+    get_response = client.get("/applications/default/config", headers=auth(token))
+    put_response = client.put(
         "/applications/default/config",
         headers=auth(token),
         json={"config": {"theme": "dark", "pageSize": 25}},
     )
-    assert response.status_code == 200
-    assert response.json()["version"] == 2
-    assert response.json()["config"] == {"theme": "dark", "pageSize": 25}
+
+    assert get_response.status_code == 200
+    assert get_response.json()["config"] == {"theme": "light"}
+    assert get_response.json()["sha"] == "abc123"
+    assert put_response.status_code == 200
+    assert put_response.json()["operation"] == "updated"
+    assert put_response.json()["config"] == {"theme": "dark", "pageSize": 25}
+    assert put_response.json()["commit_sha"] == "def456"
+    assert calls == [
+        ("get", "default", "config.json", "main"),
+        ("save", "default", "config.json", "main"),
+    ]
 
 
 def test_existing_application_can_become_default():

@@ -12,6 +12,7 @@ from app.services.configuration import get_configuration, save_configuration
 from app.services.github import GitHubServiceError, get_repository
 
 router = APIRouter(prefix="/applications", tags=["applications"])
+APPLICATION_CONFIG_FILENAME = "config.json"
 
 
 class ApplicationCreate(BaseModel):
@@ -82,7 +83,7 @@ def read_application_config(
 
     try:
         branch = get_repository()["default_branch"]
-        config_file = get_configuration(app_id, "ui-config.json", branch)
+        config_file = get_configuration(app_id, APPLICATION_CONFIG_FILENAME, branch)
     except GitHubServiceError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from None
 
@@ -111,7 +112,7 @@ def update_application_config(
         branch = get_repository()["default_branch"]
         result = save_configuration(
             app_id,
-            "ui-config.json",
+            APPLICATION_CONFIG_FILENAME,
             branch,
             request.config,
             f"Update {app_id} UI configuration",
