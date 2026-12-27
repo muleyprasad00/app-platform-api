@@ -110,6 +110,7 @@ Edit `.env` to configure the application:
 | `GITHUB_TOKEN` | Fine-grained GitHub Personal Access Token; keep this server-side | Empty |
 | `GITHUB_OWNER` | GitHub user or organization that owns the repository | Empty |
 | `GITHUB_REPOSITORY` | Configuration repository name | `app-ui-config` |
+| `GEMINI_API_KEY` | Server-side Gemini API key for AI grid configuration | Empty |
 | `DATABASE_URL` | Neon PostgreSQL connection string; retain `sslmode=require` | Empty |
 
 For Angular's local development server, keep
@@ -169,6 +170,7 @@ The API will be available at `http://127.0.0.1:8000`.
 | `GET` | `/api/configurations/applications/app-1/files?branch=development` | List JSON configuration files for an application |
 | `GET` | `/api/configurations/applications/app-1/files/grid-config.json?branch=development` | Fetch an application configuration |
 | `PUT` | `/api/configurations/applications/app-1/files/grid-config.json` | Create or update an application configuration |
+| `POST` | `/ai/grid-configurator/chat` | Return a validated, temporary AI grid configuration update |
 
 Example response:
 

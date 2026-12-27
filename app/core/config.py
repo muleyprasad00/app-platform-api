@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_owner: str = ""
     github_repository: str = ""
+    gemini_api_key: str = ""
     database_url: Optional[str] = None
     jwt_secret: str = ""
     jwt_algorithm: str = "HS256"

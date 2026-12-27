@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.database import get_db, get_engine, get_session_factory
 from app.main import app
 from app.models import Application, AppConfig, Base, User, UserAppAssignment
+from app.routes import ai as ai_routes
 
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -294,6 +295,128 @@ def test_unauthenticated_requests_are_rejected():
     assert client.get("/applications").status_code == 401
     assert client.get("/applications/default/config").status_code == 401
     assert client.put("/applications/default/config", json={"config": {"theme": "dark"}}).status_code == 401
+    assert client.post(
+        "/ai/grid-configurator/chat",
+        json={
+            "message": "Enable pagination",
+            "current_config": {"dataSource": "people", "columnDefs": []},
+        },
+    ).status_code == 401
+
+
+def test_ai_grid_chat_validates_and_preserves_configuration(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+
+    async def mock_gemini_response(_request):
+        return (
+            '{"message":"Pagination enabled.","updated_config":{'
+            '"dataSource":"people","columnDefs":[{"field":"name","headerName":"Customer"}],'
+            '"options":{"pagination":true}},"changes":["Enabled pagination"]}'
+        )
+
+    monkeypatch.setattr(ai_routes, "_request_gemini", mock_gemini_response)
+    response = client.post(
+        "/ai/grid-configurator/chat",
+        headers=auth(login()),
+        json={
+            "message": "Enable pagination",
+            "current_config": {
+                "dataSource": "people",
+                "columnDefs": [
+                    {"field": "name", "headerName": "Name", "cellClass": "customer-cell"},
+                ],
+                "options": {
+                    "pagination": False,
+                    "defaultColDef": {"sortable": False},
+                },
+                "customSetting": {"keep": True},
+            },
+            "conversation_history": [],
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["updated_config"]["options"]["pagination"] is True
+    assert result["updated_config"]["options"]["defaultColDef"] == {"sortable": False}
+    assert result["updated_config"]["columnDefs"][0]["cellClass"] == "customer-cell"
+    assert result["updated_config"]["customSetting"] == {"keep": True}
+    assert result["changes"] == ["Enabled pagination"]
+
+
+def test_ai_grid_config_merge_supports_arbitrary_options_and_column_removal():
+    current = {
+        "dataSource": "employees",
+        "columnDefs": [
+            {"field": "employeeId", "headerName": "Employee ID", "minWidth": 125},
+            {"field": "department", "rowGroup": True, "hide": True},
+            {"field": "salary", "filter": "agNumberColumnFilter"},
+        ],
+        "options": {
+            "animateRows": True,
+            "pagination": True,
+            "rowSelection": {"mode": "multiRow", "enableClickSelection": True},
+            "customGridOption": {"preserve": True},
+        },
+    }
+    generated = {
+        "dataSource": "employees",
+        "columnDefs": [
+            {"field": "employeeId", "headerName": "ID", "minWidth": 125},
+            {"field": "salary", "filter": "agNumberColumnFilter", "floatingFilter": True},
+        ],
+        "options": {
+            "pagination": False,
+            "rowSelection": {"mode": "singleRow"},
+        },
+    }
+
+    merged = ai_routes._merge_grid_configuration(current, generated)
+
+    assert [column["field"] for column in merged["columnDefs"]] == ["employeeId", "salary"]
+    assert merged["columnDefs"][0]["headerName"] == "ID"
+    assert merged["columnDefs"][1]["floatingFilter"] is True
+    assert merged["options"]["pagination"] is False
+    assert merged["options"]["animateRows"] is True
+    assert merged["options"]["rowSelection"] == {
+        "mode": "singleRow",
+        "enableClickSelection": True,
+    }
+    assert merged["options"]["customGridOption"] == {"preserve": True}
+
+
+def test_ai_grid_chat_rejects_invalid_generated_configuration(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+
+    async def mock_gemini_response(_request):
+        return '{"message":"Invalid","updated_config":{"dataSource":42,"columnDefs":[]},"changes":[]}'
+
+    monkeypatch.setattr(ai_routes, "_request_gemini", mock_gemini_response)
+    response = client.post(
+        "/ai/grid-configurator/chat",
+        headers=auth(login()),
+        json={
+            "message": "Enable pagination",
+            "current_config": {"dataSource": "people", "columnDefs": []},
+        },
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "The AI service returned an invalid response"
+
+
+def test_ai_grid_chat_requires_gemini_key(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    response = client.post(
+        "/ai/grid-configurator/chat",
+        headers=auth(login()),
+        json={
+            "message": "Enable pagination",
+            "current_config": {"dataSource": "people", "columnDefs": []},
+        },
+    )
+
+    assert response.status_code == 503
 
 
 def test_invalid_configuration_json_is_rejected():

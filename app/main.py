@@ -13,6 +13,7 @@ from app.auth import hash_password
 from app.core.config import settings
 from app.database import get_session_factory
 from app.models import Application, User
+from app.routes.ai import router as ai_router
 from app.routes.applications import router as applications_router
 from app.routes.auth import router as auth_router
 from app.routes.configuration import router as configuration_router
@@ -101,3 +102,4 @@ app.include_router(configuration_router, prefix="/api")
 app.include_router(auth_router)
 app.include_router(applications_router)
 app.include_router(users_router)
+app.include_router(ai_router)
