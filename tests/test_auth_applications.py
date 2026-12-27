@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import alembic.config
+import httpx
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
@@ -385,6 +386,106 @@ def test_ai_grid_config_merge_supports_arbitrary_options_and_column_removal():
     assert merged["options"]["customGridOption"] == {"preserve": True}
 
 
+def test_ai_grid_config_merge_does_not_copy_properties_to_new_column():
+    current = {
+        "dataSource": "employees",
+        "columnDefs": [
+            {"field": "employeeId", "editable": False, "minWidth": 125},
+            {"field": "name", "editable": True, "minWidth": 150},
+        ],
+        "options": {},
+    }
+    generated = {
+        "columnDefs": [
+            {"field": "employeeId", "editable": False, "minWidth": 125},
+            {"field": "age", "headerName": "Age"},
+            {"field": "name", "editable": True, "minWidth": 150},
+        ],
+    }
+
+    merged = ai_routes._merge_grid_configuration(current, generated)
+
+    assert merged["columnDefs"][1] == {"field": "age", "headerName": "Age"}
+
+
+def test_ai_grid_chat_accepts_partial_generated_update(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+
+    async def mock_gemini_response(_request):
+        return (
+            '{"message":"Pagination enabled.","updated_config":'
+            '{"options":{"pagination":true}},"changes":["Enabled pagination"]}'
+        )
+
+    monkeypatch.setattr(ai_routes, "_request_gemini", mock_gemini_response)
+    response = client.post(
+        "/ai/grid-configurator/chat",
+        headers=auth(login()),
+        json={
+            "message": "Enable pagination",
+            "current_config": {
+                "dataSource": "employees",
+                "columnDefs": [{"field": "employeeId", "editable": False}],
+                "options": {
+                    "pagination": False,
+                    "defaultColDef": {"sortable": True},
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    updated = response.json()["updated_config"]
+    assert updated["dataSource"] == "employees"
+    assert updated["columnDefs"] == [{"field": "employeeId", "editable": False}]
+    assert updated["options"] == {
+        "pagination": True,
+        "defaultColDef": {"sortable": True},
+    }
+
+
+def test_ai_grid_chat_applies_nested_options_without_changing_columns(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+
+    async def mock_gemini_response(_request):
+        return (
+            '{"message":"Updated grid behavior.","updated_config":{'
+            '"dataSource":"employees","columnDefs":[{"field":"employeeId","headerName":"Employee ID"}],'
+            '"options":{"pagination":true,"paginationPageSize":25,'
+            '"defaultColDef":{"sortable":true,"filter":true},'
+            '"rowSelection":{"mode":"singleRow"}}},'
+            '"changes":["Enabled pagination","Set page size to 25",'
+            '"Enabled sorting and filtering","Set single-row selection"]}'
+        )
+
+    monkeypatch.setattr(ai_routes, "_request_gemini", mock_gemini_response)
+    response = client.post(
+        "/ai/grid-configurator/chat",
+        headers=auth(login()),
+        json={
+            "message": "Enable pagination with 25 rows per page, sorting/filtering, and single row selection",
+            "current_config": {
+                "dataSource": "employees",
+                "columnDefs": [{"field": "employeeId", "headerName": "Employee ID"}],
+                "options": {
+                    "pagination": False,
+                    "paginationPageSize": 10,
+                    "defaultColDef": {"sortable": False, "filter": False},
+                    "rowSelection": {"mode": "multiRow"},
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    updated = response.json()["updated_config"]
+    assert updated["columnDefs"] == [{"field": "employeeId", "headerName": "Employee ID"}]
+    assert updated["options"]["pagination"] is True
+    assert updated["options"]["paginationPageSize"] == 25
+    assert updated["options"]["defaultColDef"] == {"sortable": True, "filter": True}
+    assert updated["options"]["rowSelection"] == {"mode": "singleRow"}
+
+
 def test_ai_grid_chat_rejects_invalid_generated_configuration(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "test-key")
 
@@ -402,7 +503,7 @@ def test_ai_grid_chat_rejects_invalid_generated_configuration(monkeypatch):
     )
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "The AI service returned an invalid response"
+    assert response.json()["detail"] == "Gemini returned a response with an invalid grid configuration."
 
 
 def test_ai_grid_chat_requires_gemini_key(monkeypatch):
@@ -417,6 +518,30 @@ def test_ai_grid_chat_requires_gemini_key(monkeypatch):
     )
 
     assert response.status_code == 503
+
+
+def test_ai_grid_chat_identifies_unavailable_gemini_model(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(settings, "gemini_model", "unavailable-model")
+
+    async def mock_gemini_response(_request):
+        request = httpx.Request("POST", "https://example.test")
+        response = httpx.Response(404, request=request)
+        raise httpx.HTTPStatusError("Not found", request=request, response=response)
+
+    monkeypatch.setattr(ai_routes, "_request_gemini", mock_gemini_response)
+    response = client.post(
+        "/ai/grid-configurator/chat",
+        headers=auth(login()),
+        json={
+            "message": "Enable pagination",
+            "current_config": {"dataSource": "people", "columnDefs": []},
+        },
+    )
+
+    assert response.status_code == 502
+    assert "unavailable-model" in response.json()["detail"]
+    assert "HTTP 404" in response.json()["detail"]
 
 
 def test_invalid_configuration_json_is_rejected():
