@@ -22,9 +22,6 @@ class Settings(BaseSettings):
     jwt_secret: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expiration_minutes: int = 60
-    admin_name: str = "Administrator"
-    admin_email: str = ""
-    admin_password: str = ""
     super_admin_name: str = "Super Administrator"
     super_admin_email: str = ""
     super_admin_password: str = ""

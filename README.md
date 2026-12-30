@@ -115,16 +115,12 @@ Edit `.env` to configure the application:
 | `SUPER_ADMIN_NAME` | Name for the initial Super Admin account | `Super Administrator` |
 | `SUPER_ADMIN_EMAIL` | Email for the initial Super Admin account; created only when no Super Admin exists | Empty |
 | `SUPER_ADMIN_PASSWORD` | Password for the initial Super Admin account | Empty |
-| `ADMIN_NAME` | Name for the optional initial Admin account | `Administrator` |
-| `ADMIN_EMAIL` | Email for the optional initial Admin account | Empty |
-| `ADMIN_PASSWORD` | Password for the optional initial Admin account | Empty |
 | `DATABASE_URL` | Neon PostgreSQL connection string; retain `sslmode=require` | Empty |
 
 Configure both `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` to bootstrap the
 platform's single Super Admin. The seed does not replace an existing Super
-Admin. `ADMIN_EMAIL` and `ADMIN_PASSWORD` continue to create a separate Admin
-account. Keep these account credentials private and use distinct email
-addresses when configuring both accounts.
+Admin. The Super Admin can create Admin accounts through the user-management
+API and console.
 
 Admins can manage only USER accounts created by their account, and can only
 assign applications already available to them. Super Admin access to
@@ -500,9 +496,6 @@ Set these environment variables before starting the API:
 | `JWT_SECRET` | Private, randomly generated JWT signing secret |
 | `JWT_ALGORITHM` | JWT algorithm (default: `HS256`) |
 | `JWT_EXPIRATION_MINUTES` | Access-token lifetime in minutes |
-| `ADMIN_EMAIL` | Initial administrator email used at startup |
-| `ADMIN_PASSWORD` | Initial administrator password used at startup; choose a strong value |
-| `ADMIN_NAME` | Initial administrator display name |
 
 Run database migrations before starting the API:
 
@@ -511,7 +504,8 @@ alembic upgrade head
 ```
 
 On startup, the API creates a `default` application if needed and creates the
-configured administrator once. It does not provide public registration.
+configured Super Admin once. The Super Admin creates Admin accounts through
+the user-management API; the API does not provide public registration.
 
 Authentication endpoints:
 
@@ -535,12 +529,12 @@ Create an application and assign it to a user:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/applications \
-  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+  -H "Authorization: Bearer YOUR_SUPER_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"app_id":"sales","name":"Sales","launch_url":"https://sales.example.com","is_active":true,"is_default":false}'
 
 curl -X POST http://127.0.0.1:8000/users \
-  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+  -H "Authorization: Bearer YOUR_SUPER_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name":"Sales User","email":"sales@example.com","password":"password123","role":"user","application_ids":[2]}'
 ```

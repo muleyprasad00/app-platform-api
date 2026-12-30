@@ -76,18 +76,6 @@ async def lifespan(_: FastAPI):
                     )
                     db.commit()
 
-            if settings.admin_email and settings.admin_password:
-                email = settings.admin_email.strip().lower()
-                existing = db.scalar(select(User).where(User.email == email))
-                if existing is None:
-                    db.add(User(
-                        name=settings.admin_name or "Administrator",
-                        email=email,
-                        password_hash=hash_password(settings.admin_password),
-                        role=UserRole.ADMIN.value,
-                        is_active=True,
-                    ))
-                    db.commit()
         finally:
             db.close()
     except Exception:
