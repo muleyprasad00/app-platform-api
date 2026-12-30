@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     admin_name: str = "Administrator"
     admin_email: str = ""
     admin_password: str = ""
+    super_admin_name: str = "Super Administrator"
+    super_admin_email: str = ""
+    super_admin_password: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -112,7 +112,25 @@ Edit `.env` to configure the application:
 | `GITHUB_REPOSITORY` | Configuration repository name | `app-ui-config` |
 | `GEMINI_API_KEY` | Server-side Gemini API key for AI grid configuration | Empty |
 | `GEMINI_MODEL` | Gemini model name used for grid configuration requests | `gemini-3.5-flash-lite` |
+| `SUPER_ADMIN_NAME` | Name for the initial Super Admin account | `Super Administrator` |
+| `SUPER_ADMIN_EMAIL` | Email for the initial Super Admin account; created only when no Super Admin exists | Empty |
+| `SUPER_ADMIN_PASSWORD` | Password for the initial Super Admin account | Empty |
+| `ADMIN_NAME` | Name for the optional initial Admin account | `Administrator` |
+| `ADMIN_EMAIL` | Email for the optional initial Admin account | Empty |
+| `ADMIN_PASSWORD` | Password for the optional initial Admin account | Empty |
 | `DATABASE_URL` | Neon PostgreSQL connection string; retain `sslmode=require` | Empty |
+
+Configure both `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` to bootstrap the
+platform's single Super Admin. The seed does not replace an existing Super
+Admin. `ADMIN_EMAIL` and `ADMIN_PASSWORD` continue to create a separate Admin
+account. Keep these account credentials private and use distinct email
+addresses when configuring both accounts.
+
+Admins can manage only USER accounts created by their account, and can only
+assign applications already available to them. Super Admin access to
+applications is role-based and does not rely on user-application assignment
+records. An Admin account is the customer boundary: USER accounts managed by
+that Admin inherit its application access.
 
 For Angular's local development server, keep
 `ALLOWED_ORIGINS=["http://localhost:4200"]`. To allow additional frontends,

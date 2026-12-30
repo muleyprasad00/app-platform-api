@@ -7,9 +7,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, require_admin
+from app.auth import get_current_user, require_super_admin
 from app.database import get_db
-from app.models import AppConfig, Application, User
+from app.models import AppConfig, Application, User, UserRole
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -60,13 +60,20 @@ def get_application(db: Session, app_id: str) -> Application:
 
 
 def can_access_application(db: Session, user: User, application: Application) -> bool:
-    if user.role == "admin":
-        return application.is_active
+    if user.role == UserRole.SUPER_ADMIN.value:
+        return application.is_default and application.is_active
     if not application.is_active:
         return False
     if application.is_default:
         return True
-    return application in user.applications
+    if application in user.applications:
+        return True
+    return (
+        user.role == UserRole.USER.value
+        and user.creator is not None
+        and user.creator.role == UserRole.ADMIN.value
+        and application in user.creator.applications
+    )
 
 
 def get_or_create_application_config(db: Session, application: Application) -> AppConfig:
@@ -103,7 +110,7 @@ def read_application_config(
 @router.put(
     "/{app_id}/config",
     response_model=ApplicationConfigResponse,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_super_admin)],
 )
 def update_application_config(
     app_id: str,
@@ -111,6 +118,8 @@ def update_application_config(
     db: Session = Depends(get_db),
 ) -> ApplicationConfigResponse:
     application = get_application(db, app_id)
+    if not application.is_default:
+        raise HTTPException(status_code=403, detail="Application access denied")
     if not application.is_active:
         raise HTTPException(status_code=404, detail="Application not found")
 
@@ -143,7 +152,7 @@ def update_application_config(
     )
 
 
-@router.post("", response_model=ApplicationResponse, dependencies=[Depends(require_admin)], status_code=201)
+@router.post("", response_model=ApplicationResponse, dependencies=[Depends(require_super_admin)], status_code=201)
 def create_application(request: ApplicationCreate, db: Session = Depends(get_db)) -> Application:
     if db.scalar(select(Application).where(Application.app_id == request.app_id)):
         raise HTTPException(status_code=409, detail="Application ID already exists")
@@ -165,8 +174,8 @@ def create_application(request: ApplicationCreate, db: Session = Depends(get_db)
 @router.get("", response_model=list[ApplicationResponse])
 def list_applications(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> list[Application]:
     applications = list(db.scalars(select(Application).order_by(Application.name)))
-    if current_user.role == "admin":
-        return [item for item in applications if item.is_active]
+    if current_user.role == UserRole.SUPER_ADMIN.value:
+        return applications
     return [item for item in applications if can_access_application(db, current_user, item)]
 
 
@@ -178,7 +187,7 @@ def get_application_endpoint(app_id: str, db: Session = Depends(get_db), current
     return application
 
 
-@router.put("/{app_id}", response_model=ApplicationResponse, dependencies=[Depends(require_admin)])
+@router.put("/{app_id}", response_model=ApplicationResponse, dependencies=[Depends(require_super_admin)])
 def update_application(app_id: str, request: ApplicationUpdate, db: Session = Depends(get_db)) -> Application:
     application = get_application(db, app_id)
     updates = request.model_dump(exclude_unset=True)
@@ -204,7 +213,7 @@ def update_application(app_id: str, request: ApplicationUpdate, db: Session = De
     return application
 
 
-@router.delete("/{app_id}", dependencies=[Depends(require_admin)], status_code=204)
+@router.delete("/{app_id}", dependencies=[Depends(require_super_admin)], status_code=204)
 def delete_application(app_id: str, db: Session = Depends(get_db)) -> None:
     application = get_application(db, app_id)
     if application.is_default:

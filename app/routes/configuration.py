@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, require_admin
+from app.auth import get_current_user, require_super_admin
 from app.database import get_db
 from app.models import User
 from app.routes.applications import can_access_application, get_application
@@ -74,7 +74,7 @@ def read_applications(
         default=None,
         description="Branch name. Uses the repository default branch when omitted.",
     ),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_super_admin),
 ) -> list[str]:
     """List top-level application folders for administrators."""
     try:
@@ -87,7 +87,7 @@ def read_applications(
 @router.get(
     "/configurations/applications/{application}/files",
     summary="List application configuration files",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_super_admin)],
 )
 def read_configuration_files(
     application: str,
@@ -132,7 +132,7 @@ def read_configuration(
 @router.put(
     "/configurations/applications/{application}/files/{filename}",
     summary="Save or update an application configuration",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_super_admin)],
 )
 def write_configuration(
     application: str,

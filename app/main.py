@@ -1,6 +1,7 @@
 """Application entry point for the App Platform API."""
 
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 
 import alembic.config
@@ -12,7 +13,7 @@ from sqlalchemy import select
 from app.auth import hash_password
 from app.core.config import settings
 from app.database import get_session_factory
-from app.models import Application, User
+from app.models import Application, User, UserRole
 from app.routes.ai import router as ai_router
 from app.routes.applications import router as applications_router
 from app.routes.auth import router as auth_router
@@ -20,6 +21,9 @@ from app.routes.configuration import router as configuration_router
 from app.routes.github import router as github_router
 from app.routes.health import database_router, router as health_router
 from app.routes.users import router as users_router
+
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -46,15 +50,41 @@ async def lifespan(_: FastAPI):
 
             db.commit()
 
+            if bool(settings.super_admin_email) != bool(settings.super_admin_password):
+                raise RuntimeError(
+                    "SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD must both be configured."
+                )
+            if settings.super_admin_email and settings.super_admin_password:
+                super_admin_email = settings.super_admin_email.strip().lower()
+                existing = db.scalar(select(User).where(User.email == super_admin_email))
+                if existing is not None and existing.role != UserRole.SUPER_ADMIN.value:
+                    raise RuntimeError(
+                        "SUPER_ADMIN_EMAIL belongs to an account that is not a Super Admin."
+                    )
+                super_admin = db.scalar(
+                    select(User).where(User.role == UserRole.SUPER_ADMIN.value)
+                )
+                if existing is None and super_admin is None:
+                    db.add(
+                        User(
+                            name=settings.super_admin_name or "Super Administrator",
+                            email=super_admin_email,
+                            password_hash=hash_password(settings.super_admin_password),
+                            role=UserRole.SUPER_ADMIN.value,
+                            is_active=True,
+                        )
+                    )
+                    db.commit()
+
             if settings.admin_email and settings.admin_password:
-                email = settings.admin_email.lower()
+                email = settings.admin_email.strip().lower()
                 existing = db.scalar(select(User).where(User.email == email))
                 if existing is None:
                     db.add(User(
                         name=settings.admin_name or "Administrator",
                         email=email,
                         password_hash=hash_password(settings.admin_password),
-                        role="admin",
+                        role=UserRole.ADMIN.value,
                         is_active=True,
                     ))
                     db.commit()
@@ -62,7 +92,7 @@ async def lifespan(_: FastAPI):
             db.close()
     except Exception:
         # The API remains usable for health checks when the database is unavailable.
-        pass
+        logger.exception("Application database initialization failed")
     yield
 
 

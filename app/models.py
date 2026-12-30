@@ -1,7 +1,10 @@
+from datetime import datetime
+from enum import Enum
 from typing import Optional
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -13,29 +16,71 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, synonym, validates
 
 
 class Base(DeclarativeBase):
     pass
 
 
+class UserRole(str, Enum):
+    SUPER_ADMIN = "super_admin"
+    ADMIN = "admin"
+    USER = "user"
+
+
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('super_admin', 'admin', 'user')",
+            name="ck_users_role",
+        ),
+        Index(
+            "uq_users_single_super_admin",
+            "role",
+            unique=True,
+            postgresql_where=text("role = 'super_admin'"),
+            sqlite_where=text("role = 'super_admin'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(32), nullable=False, default="user")
+    hashed_password = synonym("password_hash")
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default=UserRole.USER.value)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
     default_application_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("applications.id", ondelete="SET NULL"), nullable=True
     )
 
+    creator: Mapped[Optional["User"]] = relationship(
+        "User", remote_side="User.id", foreign_keys=[created_by], back_populates="created_users"
+    )
+    created_users: Mapped[list["User"]] = relationship(
+        "User", foreign_keys=[created_by], back_populates="creator"
+    )
     applications: Mapped[list["Application"]] = relationship(
         "Application", secondary="user_app_assignments", back_populates="users"
     )
+
+    @validates("role")
+    def validate_role(self, _key: str, value: str | UserRole) -> str:
+        try:
+            return UserRole(value.lower() if isinstance(value, str) else value).value
+        except ValueError:
+            raise ValueError("Role must be SUPER_ADMIN, ADMIN, or USER") from None
 
 
 class Application(Base):

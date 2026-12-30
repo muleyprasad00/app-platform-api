@@ -5,7 +5,8 @@ import httpx
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -13,7 +14,7 @@ from app.auth import hash_password
 from app.core.config import settings
 from app.database import get_db, get_engine, get_session_factory
 from app.main import app
-from app.models import Application, AppConfig, Base, User, UserAppAssignment
+from app.models import Application, AppConfig, Base, User, UserAppAssignment, UserRole
 from app.routes import ai as ai_routes
 
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -33,7 +34,7 @@ def reset_database():
         name="Admin",
         email="admin@example.com",
         password_hash=hash_password("admin-password"),
-        role="admin",
+        role="super_admin",
         is_active=True,
     )
     default_app = Application(app_id="default", name="Default", is_active=True, is_default=True)
@@ -75,6 +76,224 @@ def test_login_and_jwt_me():
 
     response = client.get("/auth/me", headers={"Authorization": "Bearer invalid"})
     assert response.status_code == 401
+
+
+def test_admin_user_scope_and_application_assignment_limits():
+    super_admin_token = login()
+    super_admin_id = client.get("/auth/me", headers=auth(super_admin_token)).json()["id"]
+    application = client.post(
+        "/applications",
+        headers=auth(super_admin_token),
+        json={"app_id": "managed-app", "name": "Managed App"},
+    ).json()
+    other_application = client.post(
+        "/applications",
+        headers=auth(super_admin_token),
+        json={"app_id": "other-app", "name": "Other App"},
+    ).json()
+
+    admin = client.post(
+        "/users",
+        headers=auth(super_admin_token),
+        json={
+            "name": "Scoped Admin",
+            "email": "scoped-admin@example.com",
+            "password": "admin-password",
+            "role": "ADMIN",
+        },
+    )
+    assert admin.status_code == 201
+    assert admin.json()["role"] == "admin"
+    assert admin.json()["created_by"] == super_admin_id
+    admin_id = admin.json()["id"]
+    admin_token = login("scoped-admin@example.com", "admin-password")
+
+    user_response = client.post(
+        "/users",
+        headers=auth(admin_token),
+        json={
+            "name": "Managed User",
+            "email": "scoped-user@example.com",
+            "password": "user-password",
+            "application_ids": [application["id"]],
+        },
+    )
+    assert user_response.status_code == 403
+
+    assigned = client.put(
+        f"/users/{admin_id}",
+        headers=auth(super_admin_token),
+        json={"application_ids": [application["id"]]},
+    )
+    assert assigned.status_code == 200
+
+    user_response = client.post(
+        "/users",
+        headers=auth(admin_token),
+        json={
+            "name": "Managed User",
+            "email": "scoped-user@example.com",
+            "password": "user-password",
+            "application_ids": [],
+            "default_application_id": application["id"],
+        },
+    )
+    assert user_response.status_code == 201
+    assert user_response.json()["created_by"] == admin_id
+    assert user_response.json()["default_application_id"] == application["id"]
+    assert client.get(
+        "/applications/managed-app",
+        headers=auth(login("scoped-user@example.com", "user-password")),
+    ).status_code == 200
+    assigned_to_user = client.get(
+        f"/users/{user_response.json()['id']}/applications",
+        headers=auth(super_admin_token),
+    )
+    assert [item["app_id"] for item in assigned_to_user.json()] == ["managed-app"]
+    with TestingSessionLocal() as db:
+        managed_user = db.get(User, user_response.json()["id"])
+        assert managed_user.applications == []
+    user_token = login("scoped-user@example.com", "user-password")
+    assert client.get("/users", headers=auth(user_token)).status_code == 403
+    assert client.post(
+        "/users",
+        headers=auth(user_token),
+        json={
+            "name": "Unauthorized User",
+            "email": "unauthorized-user@example.com",
+            "password": "user-password",
+        },
+    ).status_code == 403
+
+    second_admin = client.post(
+        "/users",
+        headers=auth(super_admin_token),
+        json={
+            "name": "Other Admin",
+            "email": "other-admin@example.com",
+            "password": "admin-password",
+            "role": "admin",
+        },
+    )
+    assert second_admin.status_code == 201
+    assert [item["email"] for item in client.get("/users", headers=auth(admin_token)).json()] == [
+        "scoped-user@example.com"
+    ]
+    assert client.get(
+        f"/users/{second_admin.json()['id']}",
+        headers=auth(admin_token),
+    ).status_code == 404
+    assert client.put(
+        f"/users/{second_admin.json()['id']}",
+        headers=auth(admin_token),
+        json={"role": "user"},
+    ).status_code == 404
+    assert client.put(
+        f"/users/{admin_id}",
+        headers=auth(admin_token),
+        json={"role": "user"},
+    ).status_code == 404
+    assert client.put(
+        f"/users/{user_response.json()['id']}",
+        headers=auth(admin_token),
+        json={"role": "admin"},
+    ).status_code == 403
+
+    assert client.post(
+        "/users",
+        headers=auth(admin_token),
+        json={
+            "name": "Forbidden Admin",
+            "email": "forbidden-admin@example.com",
+            "password": "admin-password",
+            "role": "admin",
+        },
+    ).status_code == 403
+    assert client.post(
+        "/applications",
+        headers=auth(admin_token),
+        json={"app_id": "admin-created-app", "name": "Not Allowed"},
+    ).status_code == 403
+    assert client.put(
+        f"/users/{user_response.json()['id']}",
+        headers=auth(admin_token),
+        json={"application_ids": [other_application["id"]]},
+    ).status_code == 403
+    assert client.get("/applications/managed-app", headers=auth(admin_token)).status_code == 200
+    assert client.get("/applications/other-app", headers=auth(admin_token)).status_code == 403
+
+
+def test_super_admin_is_not_managed_and_has_automatic_application_access():
+    token = login()
+    inactive_application = client.post(
+        "/applications",
+        headers=auth(token),
+        json={"app_id": "inactive-app", "name": "Inactive App", "is_active": False},
+    )
+    assert inactive_application.status_code == 201
+    assert client.get("/applications/inactive-app", headers=auth(token)).status_code == 200
+    assert "inactive-app" in {
+        item["app_id"] for item in client.get("/applications", headers=auth(token)).json()
+    }
+
+    current_user = client.get("/auth/me", headers=auth(token)).json()
+    assert client.put(
+        f"/users/{current_user['id']}",
+        headers=auth(token),
+        json={"is_active": False},
+    ).status_code == 404
+    assert client.delete(
+        f"/users/{current_user['id']}",
+        headers=auth(token),
+    ).status_code == 404
+    assert client.post(
+        "/users",
+        headers=auth(token),
+        json={
+            "name": "Second Super Admin",
+            "email": "second-super@example.com",
+            "password": "password123",
+            "role": "SUPER_ADMIN",
+        },
+    ).status_code == 422
+
+    with TestingSessionLocal() as db:
+        super_admin = db.scalar(select(User).where(User.email == "admin@example.com"))
+        assert super_admin.applications == []
+        db.add(
+            User(
+                name="Another Super Admin",
+                email="another-super@example.com",
+                password_hash=hash_password("password123"),
+                role="super_admin",
+            )
+        )
+        with pytest.raises(IntegrityError):
+            db.commit()
+
+
+def test_user_model_supports_roles_creator_and_audit_fields():
+    with TestingSessionLocal() as db:
+        admin = db.scalar(select(User).where(User.email == "admin@example.com"))
+        user = User(
+            name="Managed User",
+            email="managed@example.com",
+            hashed_password=hash_password("user-password"),
+            role="USER",
+            created_by=admin.id,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        assert user.role == UserRole.USER.value
+        assert user.password_hash == user.hashed_password
+        assert user.creator.id == admin.id
+        assert user.created_at is not None
+        assert user.updated_at is not None
+
+    with pytest.raises(ValueError, match="Role must be"):
+        User(role="manager")
 
 
 def test_create_app_assign_user_and_fetch_accessible_apps():
@@ -568,13 +787,64 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path):
     get_session_factory.cache_clear()
 
     config = alembic.config.Config(str(Path(__file__).parents[1] / "alembic.ini"))
-    command.upgrade(config, "head")
+    command.upgrade(config, "20261226_0003")
 
     migration_engine = get_engine()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (name, email, password_hash, role, is_active) "
+                "VALUES ('Existing Admin', 'existing@example.com', 'hash', 'admin', 1)"
+            )
+        )
+        existing_user_id = connection.execute(
+            text("SELECT id FROM users WHERE email = 'existing@example.com'")
+        ).scalar_one()
+        connection.execute(
+            text(
+                "INSERT INTO applications (app_id, name, is_active, is_default) "
+                "VALUES ('existing-app', 'Existing App', 1, 0)"
+            )
+        )
+        existing_application_id = connection.execute(
+            text("SELECT id FROM applications WHERE app_id = 'existing-app'")
+        ).scalar_one()
+        connection.execute(
+            text(
+                "INSERT INTO user_app_assignments (user_id, application_id) "
+                "VALUES (:user_id, :application_id)"
+            ),
+            {"user_id": existing_user_id, "application_id": existing_application_id},
+        )
+    command.upgrade(config, "head")
+
     inspector = inspect(migration_engine)
     assert {"users", "applications", "user_app_assignments", "app_configs"}.issubset(set(inspector.get_table_names()))
     assert "launch_url" in {column["name"] for column in inspector.get_columns("applications")}
-    assert "default_application_id" in {column["name"] for column in inspector.get_columns("users")}
+    user_columns = {column["name"] for column in inspector.get_columns("users")}
+    assert {"default_application_id", "created_by", "created_at", "updated_at"}.issubset(user_columns)
+    assert any(item["name"] == "fk_users_created_by_users" for item in inspector.get_foreign_keys("users"))
+    assert any(item["name"] == "ck_users_role" for item in inspector.get_check_constraints("users"))
+    assert any(item["name"] == "uq_users_single_super_admin" for item in inspector.get_indexes("users"))
+    with migration_engine.connect() as connection:
+        existing_user = connection.execute(
+            text(
+                "SELECT role, created_by, created_at, updated_at FROM users "
+                "WHERE email = 'existing@example.com'"
+            )
+        ).one()
+    assert existing_user.role == "admin"
+    assert existing_user.created_by is None
+    assert existing_user.created_at is not None
+    assert existing_user.updated_at is not None
+    with migration_engine.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT 1 FROM user_app_assignments "
+                "WHERE user_id = :user_id AND application_id = :application_id"
+            ),
+            {"user_id": existing_user_id, "application_id": existing_application_id},
+        ).scalar_one() == 1
 
     command.downgrade(config, "base")
     inspector = inspect(migration_engine)

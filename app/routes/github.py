@@ -4,7 +4,7 @@ from typing import Any, Literal, NoReturn, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.auth import require_admin
+from app.auth import require_super_admin
 from pydantic import BaseModel, Field
 
 from app.services.github import (
@@ -16,7 +16,7 @@ from app.services.github import (
     get_repository,
 )
 
-router = APIRouter(tags=["github"], dependencies=[Depends(require_admin)])
+router = APIRouter(tags=["github"], dependencies=[Depends(require_super_admin)])
 
 
 def _raise_http_error(error: GitHubServiceError) -> NoReturn:
