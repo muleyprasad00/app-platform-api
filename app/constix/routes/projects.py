@@ -1,7 +1,6 @@
 """Project management routes for Constix."""
 
 from typing import Optional
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -14,7 +13,7 @@ from app.constix.dependencies import (
     require_constix_admin,
 )
 from app.constix.models import Project, ProjectMember, ProjectStatus
-from app.constix.numbering import get_number_prefix
+from app.constix.numbering import generate_tenant_number
 from app.constix.schemas import (
     ProjectCreate,
     ProjectMemberCreate,
@@ -24,7 +23,7 @@ from app.constix.schemas import (
     ProjectUpdate,
 )
 from app.database import get_db
-from app.models import User, UserRole
+from app.models import ConstixTenantMember, User, UserRole
 
 router = APIRouter(prefix="/api/v1/projects", tags=["constix-projects"])
 
@@ -36,7 +35,7 @@ def list_projects(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[Project]:
-    query = select(Project).where(Project.customer_id == ctx.customer_id)
+    query = select(Project).where(Project.tenant_id == ctx.tenant_id)
     if not include_archived:
         query = query.where(Project.is_archived.is_(False))
     if status_filter is not None:
@@ -44,7 +43,10 @@ def list_projects(
     if ctx.user.role == UserRole.USER.value:
         query = query.join(
             ProjectMember, ProjectMember.project_id == Project.id
-        ).where(ProjectMember.user_id == ctx.user.id)
+        ).where(
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
+        )
     return list(db.scalars(query.order_by(Project.created_at.desc())))
 
 
@@ -65,8 +67,11 @@ def create_project(
 ) -> Project:
     project = Project(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         name=request.name.strip(),
-        project_code=f"TMP-{uuid4().hex}",
+        project_code=generate_tenant_number(
+            db, ctx.tenant_id, "PROJECT", "projectCodePrefix", "PRJ"
+        ),
         description=request.description,
         location=request.location,
         start_date=request.start_date,
@@ -77,9 +82,6 @@ def create_project(
         created_by=ctx.user.id,
     )
     db.add(project)
-    db.flush()
-    prefix = get_number_prefix(db, "projectCodePrefix", "PRJ")
-    project.project_code = f"{prefix}-{project.id:08d}"
     db.commit()
     db.refresh(project)
     return project
@@ -133,11 +135,14 @@ def assign_project_member(
 ) -> ProjectMemberResponse:
     project = get_accessible_project(db, ctx, project_id)
     target_user = db.scalar(
-        select(User).where(
+        select(User)
+        .join(ConstixTenantMember, ConstixTenantMember.user_id == User.id)
+        .where(
             User.id == request.user_id,
             User.role == UserRole.USER.value,
-            User.created_by == ctx.customer_id,
+            User.created_by == ctx.owner_admin_id,
             User.is_active.is_(True),
+            ConstixTenantMember.tenant_id == ctx.tenant_id,
         )
     )
     if target_user is None:
@@ -149,6 +154,7 @@ def assign_project_member(
         select(ProjectMember).where(
             ProjectMember.project_id == project.id,
             ProjectMember.user_id == target_user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
         )
     )
     if existing is not None:
@@ -158,6 +164,7 @@ def assign_project_member(
         )
     member = ProjectMember(
         project_id=project.id,
+        tenant_id=ctx.tenant_id,
         user_id=target_user.id,
         assigned_by=ctx.user.id,
     )
@@ -185,7 +192,10 @@ def list_project_members(
     rows = db.execute(
         select(ProjectMember, User)
         .join(User, User.id == ProjectMember.user_id)
-        .where(ProjectMember.project_id == project.id)
+        .where(
+            ProjectMember.project_id == project.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
+        )
         .order_by(User.name)
     ).all()
     return [
@@ -217,6 +227,7 @@ def remove_project_member(
         select(ProjectMember).where(
             ProjectMember.project_id == project.id,
             ProjectMember.user_id == user_id,
+            ProjectMember.tenant_id == ctx.tenant_id,
         )
     )
     if member is None:

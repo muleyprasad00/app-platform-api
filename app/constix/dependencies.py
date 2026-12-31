@@ -11,13 +11,17 @@ from app.constix.models import Project, ProjectMember
 from app.core.config import settings
 from app.database import get_db
 from app.models import Application, User, UserRole
+from app.models import ConstixTenant, ConstixTenantMember
 from app.routes.applications import can_access_application
 
 
 @dataclass(frozen=True)
 class ConstixContext:
     user: User
+    tenant_id: int
+    # Kept only for legacy owner checks and the old customer_id storage column.
     customer_id: int
+    owner_admin_id: int
 
 
 def require_constix_access(
@@ -35,28 +39,47 @@ def require_constix_access(
     return current_user
 
 
-def resolve_customer_id(user: User) -> int:
-    if user.role == UserRole.ADMIN.value:
-        return user.id
-    if (
-        user.role == UserRole.USER.value
-        and user.created_by is not None
-        and user.creator is not None
-        and user.creator.role == UserRole.ADMIN.value
-    ):
-        return user.created_by
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="No valid customer context for Constix access",
-    )
-
-
 def get_constix_context(
+    db: Session = Depends(get_db),
     current_user: User = Depends(require_constix_access),
 ) -> ConstixContext:
+    membership = db.scalar(
+        select(ConstixTenantMember)
+        .join(ConstixTenant, ConstixTenant.id == ConstixTenantMember.tenant_id)
+        .where(
+            ConstixTenantMember.user_id == current_user.id,
+            ConstixTenant.is_active.is_(True),
+        )
+    )
+    if membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No active Constix tenant membership",
+        )
+    tenant = db.get(ConstixTenant, membership.tenant_id)
+    owner = db.get(User, tenant.owner_admin_id) if tenant is not None else None
+    valid_member = bool(
+        tenant is not None
+        and owner is not None
+        and owner.role == UserRole.ADMIN.value
+        and (
+            (current_user.role == UserRole.ADMIN.value and owner.id == current_user.id)
+            or (
+                current_user.role == UserRole.USER.value
+                and current_user.created_by == owner.id
+            )
+        )
+    )
+    if not valid_member:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No valid customer context for Constix access",
+        )
     return ConstixContext(
         user=current_user,
-        customer_id=resolve_customer_id(current_user),
+        tenant_id=membership.tenant_id,
+        customer_id=tenant.owner_admin_id,
+        owner_admin_id=tenant.owner_admin_id,
     )
 
 
@@ -80,7 +103,7 @@ def get_accessible_project(
 ) -> Project:
     query = select(Project).where(
         Project.id == project_id,
-        Project.customer_id == ctx.customer_id,
+        Project.tenant_id == ctx.tenant_id,
     )
     if not include_archived:
         query = query.where(Project.is_archived.is_(False))
@@ -93,6 +116,7 @@ def get_accessible_project(
             select(ProjectMember).where(
                 ProjectMember.project_id == project.id,
                 ProjectMember.user_id == ctx.user.id,
+                ProjectMember.tenant_id == ctx.tenant_id,
             )
         )
         if membership is None:

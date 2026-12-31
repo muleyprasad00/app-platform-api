@@ -38,7 +38,7 @@ class SupplierUpdate(CustomerScopedRequest):
 
 class SupplierResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     name: str
     mobile_number: Optional[str] = None
     notes: Optional[str] = None
@@ -65,7 +65,7 @@ class PersonUpdate(CustomerScopedRequest):
 
 class PersonResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     person_type: str
     name: str
     mobile_number: Optional[str] = None
@@ -97,7 +97,7 @@ class SalesReceiptUpdate(CustomerScopedRequest):
 
 class SalesReceiptResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     project_id: int
     project_name: Optional[str] = None
     receipt_number: str
@@ -135,7 +135,7 @@ class PurchaseUpdate(CustomerScopedRequest):
 
 class PurchaseResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     project_id: int
     project_name: Optional[str] = None
     supplier_id: Optional[int] = None
@@ -165,7 +165,7 @@ class PaymentCreate(CustomerScopedRequest):
 
 class PaymentResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     project_id: int
     project_name: Optional[str] = None
     person_id: int
@@ -183,9 +183,7 @@ class PaymentResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class ProjectCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
+class ProjectCreate(CustomerScopedRequest):
     name: str = Field(min_length=1, max_length=255)
     description: Optional[str] = None
     location: Optional[str] = Field(default=None, max_length=500)
@@ -196,9 +194,7 @@ class ProjectCreate(BaseModel):
     status: ProjectStatus = ProjectStatus.PLANNING
 
 
-class ProjectUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
+class ProjectUpdate(CustomerScopedRequest):
     name: Optional[str] = Field(default=None, min_length=1, max_length=255)
     description: Optional[str] = None
     location: Optional[str] = Field(default=None, max_length=500)
@@ -209,13 +205,13 @@ class ProjectUpdate(BaseModel):
     status: Optional[ProjectStatus] = None
 
 
-class ProjectStatusUpdate(BaseModel):
+class ProjectStatusUpdate(CustomerScopedRequest):
     status: ProjectStatus
 
 
 class ProjectResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     name: str
     project_code: str
     description: Optional[str] = None
@@ -233,7 +229,7 @@ class ProjectResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class ProjectMemberCreate(BaseModel):
+class ProjectMemberCreate(CustomerScopedRequest):
     user_id: int
 
 
@@ -249,7 +245,7 @@ class ProjectMemberResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class ExpenseCreate(BaseModel):
+class ExpenseCreate(CustomerScopedRequest):
     project_id: int
     category_id: int
     amount: Decimal = Field(gt=0)
@@ -260,7 +256,7 @@ class ExpenseCreate(BaseModel):
     receipt_url: Optional[str] = Field(default=None, max_length=2048)
 
 
-class ExpenseUpdate(BaseModel):
+class ExpenseUpdate(CustomerScopedRequest):
     category_id: Optional[int] = None
     amount: Optional[Decimal] = Field(default=None, gt=0)
     description: Optional[str] = None
@@ -272,7 +268,7 @@ class ExpenseUpdate(BaseModel):
 
 class ExpenseResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     project_id: int
     project_code: Optional[str] = None
     project_name: Optional[str] = None
@@ -299,23 +295,23 @@ class PaginatedExpensesResponse(BaseModel):
     page_size: int
 
 
-class ExpenseCategoryCreate(BaseModel):
+class ExpenseCategoryCreate(CustomerScopedRequest):
     name: str = Field(min_length=1, max_length=100)
     description: Optional[str] = Field(default=None, max_length=500)
 
 
-class ExpenseCategoryUpdate(BaseModel):
+class ExpenseCategoryUpdate(CustomerScopedRequest):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     description: Optional[str] = Field(default=None, max_length=500)
 
 
-class ExpenseCategoryStatusUpdate(BaseModel):
+class ExpenseCategoryStatusUpdate(CustomerScopedRequest):
     is_active: bool
 
 
 class ExpenseCategoryResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     name: str
     description: Optional[str] = None
     is_active: bool
@@ -324,7 +320,7 @@ class ExpenseCategoryResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class ProgressActivityInput(BaseModel):
+class ProgressActivityInput(CustomerScopedRequest):
     activity_name: str = Field(min_length=1, max_length=255)
     description: Optional[str] = None
     completion_percentage: int = Field(default=0, ge=0, le=100)
@@ -344,7 +340,7 @@ class ProgressActivityResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class DailyProgressCreate(BaseModel):
+class DailyProgressCreate(CustomerScopedRequest):
     project_id: int
     report_date: date
     workers_count: int = Field(default=0, ge=0)
@@ -353,7 +349,7 @@ class DailyProgressCreate(BaseModel):
     activities: list[ProgressActivityInput] = Field(default_factory=list)
 
 
-class DailyProgressUpdate(BaseModel):
+class DailyProgressUpdate(CustomerScopedRequest):
     workers_count: Optional[int] = Field(default=None, ge=0)
     weather: Optional[str] = Field(default=None, max_length=100)
     description: Optional[str] = None
@@ -362,7 +358,7 @@ class DailyProgressUpdate(BaseModel):
 
 class DailyProgressResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     project_id: int
     project_code: Optional[str] = None
     project_name: Optional[str] = None
@@ -409,7 +405,7 @@ class ExpenseReportResponse(BaseModel):
     category_breakdown: list[CategoryExpenseBreakdown]
 
 
-class AttachmentCreate(BaseModel):
+class AttachmentCreate(CustomerScopedRequest):
     project_id: int
     related_entity_type: AttachmentEntityType
     related_entity_id: int
@@ -420,7 +416,7 @@ class AttachmentCreate(BaseModel):
 
 class AttachmentResponse(BaseModel):
     id: int
-    customer_id: int
+    tenant_id: int
     project_id: int
     project_code: Optional[str] = None
     project_name: Optional[str] = None

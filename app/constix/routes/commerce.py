@@ -2,7 +2,6 @@
 
 from datetime import date
 from typing import Optional
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -24,7 +23,7 @@ from app.constix.models import (
     SalesReceipt,
     Supplier,
 )
-from app.constix.numbering import get_number_prefix
+from app.constix.numbering import generate_tenant_number
 from app.constix.schemas import (
     ActiveStatusUpdate,
     PaymentCreate,
@@ -68,7 +67,7 @@ def _get_supplier(db: Session, ctx: ConstixContext, supplier_id: int) -> Supplie
     supplier = db.scalar(
         select(Supplier).where(
             Supplier.id == supplier_id,
-            Supplier.customer_id == ctx.customer_id,
+            Supplier.tenant_id == ctx.tenant_id,
             Supplier.is_active.is_(True),
         )
     )
@@ -84,7 +83,7 @@ def _get_person(
     *,
     require_active: bool = True,
 ) -> Person:
-    query = select(Person).where(Person.id == person_id, Person.customer_id == ctx.customer_id)
+    query = select(Person).where(Person.id == person_id, Person.tenant_id == ctx.tenant_id)
     if require_active:
         query = query.where(Person.is_active.is_(True))
     person = db.scalar(query)
@@ -97,7 +96,7 @@ def _get_receipt(db: Session, ctx: ConstixContext, receipt_id: int) -> SalesRece
     receipt = db.scalar(
         select(SalesReceipt).where(
             SalesReceipt.id == receipt_id,
-            SalesReceipt.customer_id == ctx.customer_id,
+            SalesReceipt.tenant_id == ctx.tenant_id,
         )
     )
     if receipt is None:
@@ -110,7 +109,7 @@ def _get_purchase(db: Session, ctx: ConstixContext, purchase_id: int) -> Purchas
     purchase = db.scalar(
         select(Purchase).where(
             Purchase.id == purchase_id,
-            Purchase.customer_id == ctx.customer_id,
+            Purchase.tenant_id == ctx.tenant_id,
         )
     )
     if purchase is None:
@@ -123,7 +122,7 @@ def _get_payment(db: Session, ctx: ConstixContext, payment_id: int) -> Payment:
     payment = db.scalar(
         select(Payment).where(
             Payment.id == payment_id,
-            Payment.customer_id == ctx.customer_id,
+            Payment.tenant_id == ctx.tenant_id,
         )
     )
     if payment is None:
@@ -138,7 +137,7 @@ def list_suppliers(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[Supplier]:
-    query = select(Supplier).where(Supplier.customer_id == ctx.customer_id)
+    query = select(Supplier).where(Supplier.tenant_id == ctx.tenant_id)
     if not include_inactive or ctx.user.role == UserRole.USER.value:
         query = query.where(Supplier.is_active.is_(True))
     return list(db.scalars(query.order_by(Supplier.name)))
@@ -153,7 +152,7 @@ def create_supplier(
     name = request.name.strip()
     existing = db.scalar(
         select(Supplier.id).where(
-            Supplier.customer_id == ctx.customer_id,
+            Supplier.tenant_id == ctx.tenant_id,
             func.lower(Supplier.name) == name.lower(),
         )
     )
@@ -161,6 +160,7 @@ def create_supplier(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Supplier already exists")
     supplier = Supplier(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         name=name,
         mobile_number=request.mobile_number,
         notes=request.notes,
@@ -182,7 +182,7 @@ def update_supplier(
     supplier = db.scalar(
         select(Supplier).where(
             Supplier.id == supplier_id,
-            Supplier.customer_id == ctx.customer_id,
+            Supplier.tenant_id == ctx.tenant_id,
         )
     )
     if supplier is None:
@@ -193,7 +193,7 @@ def update_supplier(
         name = updates["name"].strip()
         duplicate = db.scalar(
             select(Supplier.id).where(
-                Supplier.customer_id == ctx.customer_id,
+                Supplier.tenant_id == ctx.tenant_id,
                 Supplier.id != supplier.id,
                 func.lower(Supplier.name) == name.lower(),
             )
@@ -218,7 +218,7 @@ def update_supplier_status(
     supplier = db.scalar(
         select(Supplier).where(
             Supplier.id == supplier_id,
-            Supplier.customer_id == ctx.customer_id,
+            Supplier.tenant_id == ctx.tenant_id,
         )
     )
     if supplier is None:
@@ -236,7 +236,7 @@ def list_people(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[Person]:
-    query = select(Person).where(Person.customer_id == ctx.customer_id)
+    query = select(Person).where(Person.tenant_id == ctx.tenant_id)
     if person_type is not None:
         query = query.where(Person.person_type == person_type.value)
     if not include_inactive or ctx.user.role == UserRole.USER.value:
@@ -252,6 +252,7 @@ def create_person(
 ) -> Person:
     person = Person(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         person_type=request.person_type.value,
         name=request.name.strip(),
         mobile_number=request.mobile_number,
@@ -272,7 +273,7 @@ def update_person(
     ctx: ConstixContext = Depends(require_constix_admin),
 ) -> Person:
     person = db.scalar(
-        select(Person).where(Person.id == person_id, Person.customer_id == ctx.customer_id)
+        select(Person).where(Person.id == person_id, Person.tenant_id == ctx.tenant_id)
     )
     if person is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Person not found")
@@ -297,7 +298,7 @@ def update_person_status(
     ctx: ConstixContext = Depends(require_constix_admin),
 ) -> Person:
     person = db.scalar(
-        select(Person).where(Person.id == person_id, Person.customer_id == ctx.customer_id)
+        select(Person).where(Person.id == person_id, Person.tenant_id == ctx.tenant_id)
     )
     if person is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Person not found")
@@ -316,10 +317,11 @@ def list_sales_receipts(
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[SalesReceipt]:
     _validate_date_range(date_from, date_to)
-    query = select(SalesReceipt).where(SalesReceipt.customer_id == ctx.customer_id)
+    query = select(SalesReceipt).where(SalesReceipt.tenant_id == ctx.tenant_id)
     if ctx.user.role == UserRole.USER.value:
         query = query.join(ProjectMember, ProjectMember.project_id == SalesReceipt.project_id).where(
-            ProjectMember.user_id == ctx.user.id
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
         )
     if project_id is not None:
         query = query.where(SalesReceipt.project_id == project_id)
@@ -348,8 +350,11 @@ def create_sales_receipt(
     project = get_accessible_project(db, ctx, request.project_id)
     receipt = SalesReceipt(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         project_id=project.id,
-        receipt_number=f"TMP-{uuid4().hex[:28]}",
+        receipt_number=generate_tenant_number(
+            db, ctx.tenant_id, "SALES_RECEIPT", "salesReceiptPrefix", "RCPT"
+        ),
         customer_name=request.customer_name.strip() if request.customer_name else None,
         amount=request.amount,
         payment_date=request.payment_date,
@@ -358,9 +363,6 @@ def create_sales_receipt(
         created_by=ctx.user.id,
     )
     db.add(receipt)
-    db.flush()
-    prefix = get_number_prefix(db, "salesReceiptPrefix", "RCPT")
-    receipt.receipt_number = f"{prefix}-{receipt.id:08d}"
     db.commit()
     db.refresh(receipt)
     return receipt
@@ -400,10 +402,11 @@ def list_purchases(
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[Purchase]:
     _validate_date_range(date_from, date_to)
-    query = select(Purchase).where(Purchase.customer_id == ctx.customer_id)
+    query = select(Purchase).where(Purchase.tenant_id == ctx.tenant_id)
     if ctx.user.role == UserRole.USER.value:
         query = query.join(ProjectMember, ProjectMember.project_id == Purchase.project_id).where(
-            ProjectMember.user_id == ctx.user.id
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
         )
     if project_id is not None:
         query = query.where(Purchase.project_id == project_id)
@@ -438,9 +441,12 @@ def create_purchase(
         _get_supplier(db, ctx, request.supplier_id)
     purchase = Purchase(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         project_id=project.id,
         supplier_id=request.supplier_id,
-        purchase_number=f"TMP-{uuid4().hex[:28]}",
+        purchase_number=generate_tenant_number(
+            db, ctx.tenant_id, "PURCHASE", "purchasePrefix", "PUR"
+        ),
         description=request.description.strip(),
         amount=request.amount,
         purchase_date=request.purchase_date,
@@ -449,9 +455,6 @@ def create_purchase(
         created_by=ctx.user.id,
     )
     db.add(purchase)
-    db.flush()
-    prefix = get_number_prefix(db, "purchasePrefix", "PUR")
-    purchase.purchase_number = f"{prefix}-{purchase.id:08d}"
     db.commit()
     db.refresh(purchase)
     return purchase
@@ -494,10 +497,11 @@ def list_payments(
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[Payment]:
     _validate_date_range(date_from, date_to)
-    query = select(Payment).where(Payment.customer_id == ctx.customer_id)
+    query = select(Payment).where(Payment.tenant_id == ctx.tenant_id)
     if ctx.user.role == UserRole.USER.value:
         query = query.join(ProjectMember, ProjectMember.project_id == Payment.project_id).where(
-            ProjectMember.user_id == ctx.user.id
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
         )
     if project_id is not None:
         query = query.where(Payment.project_id == project_id)
@@ -534,9 +538,12 @@ def create_payment(
         )
     payment = Payment(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         project_id=project.id,
         person_id=person.id,
-        payment_number=f"TMP-{uuid4().hex[:28]}",
+        payment_number=generate_tenant_number(
+            db, ctx.tenant_id, "PAYMENT", "paymentPrefix", "PAY"
+        ),
         payee_type=request.payee_type.value,
         amount=request.amount,
         payment_date=request.payment_date,
@@ -545,9 +552,6 @@ def create_payment(
         created_by=ctx.user.id,
     )
     db.add(payment)
-    db.flush()
-    prefix = get_number_prefix(db, "paymentPrefix", "PAY")
-    payment.payment_number = f"{prefix}-{payment.id:08d}"
     db.commit()
     db.refresh(payment)
     return payment
@@ -565,12 +569,13 @@ def list_person_payments(
     _validate_date_range(date_from, date_to)
     _get_person(db, ctx, person_id, require_active=False)
     query = select(Payment).where(
-        Payment.customer_id == ctx.customer_id,
+        Payment.tenant_id == ctx.tenant_id,
         Payment.person_id == person_id,
     )
     if ctx.user.role == UserRole.USER.value:
         query = query.join(ProjectMember, ProjectMember.project_id == Payment.project_id).where(
-            ProjectMember.user_id == ctx.user.id
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
         )
     if project_id is not None:
         query = query.where(Payment.project_id == project_id)

@@ -37,7 +37,7 @@ def _get_accessible_progress(
         .options(selectinload(DailyProgress.activities))
         .where(
             DailyProgress.id == progress_id,
-            DailyProgress.customer_id == ctx.customer_id,
+            DailyProgress.tenant_id == ctx.tenant_id,
         )
     )
     if not include_archived:
@@ -54,6 +54,7 @@ def _get_accessible_progress(
             select(ProjectMember).where(
                 ProjectMember.project_id == report.project_id,
                 ProjectMember.user_id == ctx.user.id,
+                ProjectMember.tenant_id == ctx.tenant_id,
             )
         )
         if membership is None:
@@ -77,14 +78,17 @@ def list_progress_reports(
     query = (
         select(DailyProgress)
         .options(selectinload(DailyProgress.activities))
-        .where(DailyProgress.customer_id == ctx.customer_id)
+        .where(DailyProgress.tenant_id == ctx.tenant_id)
     )
     if not include_archived:
         query = query.where(DailyProgress.is_archived.is_(False))
     if ctx.user.role == UserRole.USER.value:
         query = query.join(
             ProjectMember, ProjectMember.project_id == DailyProgress.project_id
-        ).where(ProjectMember.user_id == ctx.user.id)
+        ).where(
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
+        )
     if project_id is not None:
         query = query.where(DailyProgress.project_id == project_id)
     if report_date is not None:
@@ -125,6 +129,7 @@ def create_progress_report(
         )
     report = DailyProgress(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         project_id=project.id,
         report_date=request.report_date,
         workers_count=request.workers_count,

@@ -125,8 +125,10 @@ API and console.
 Admins can manage only USER accounts created by their account, and can only
 assign applications already available to them. Super Admin access to
 applications is role-based and does not rely on user-application assignment
-records. An Admin account is the customer boundary: USER accounts managed by
-that Admin inherit its application access.
+records. Each Admin owns an explicit Constix tenant, and Admin-created USER
+accounts are assigned to that tenant through a database membership. Constix
+resolves tenant identity from this membership; platform user IDs are not treated
+as tenant IDs. Super Admins have no implicit access to Constix business data.
 
 For Angular's local development server, keep
 `ALLOWED_ORIGINS=["http://localhost:4200","http://127.0.0.1:4200"]`. To allow additional frontends,

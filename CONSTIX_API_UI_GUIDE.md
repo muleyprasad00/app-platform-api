@@ -21,7 +21,7 @@ The source now includes the requested simplified Constix modules. API source and
 | Suppliers | Customer-scoped create, edit, activation, and selection in Purchases. |
 | Daily Progress and Attachments | Existing API routes are preserved and omitted from the Constix sidebar configuration. |
 
-The checked-in `constix.config.json` is seeded into an empty Constix application config row at API startup. Existing non-empty database configuration remains authoritative. All writes use the authenticated customer context; request schemas reject `customer_id`.
+The checked-in `constix.config.json` is seeded into an empty Constix application config row at API startup. Existing non-empty database configuration remains authoritative. The backend resolves a distinct tenant ID from the authenticated user's Constix tenant membership. Request schemas reject both `customer_id` and `tenant_id`; clients must not supply tenant identity.
 
 See the endpoint summary below and the [console architecture assessment](../app-platform-console/ARCHITECTURE_ASSESSMENT.md). No live deployment or database migration was performed.
 
@@ -51,11 +51,12 @@ Content-Type: application/json
   Returns `id`, `name`, `email`, `role` (`super_admin` | `admin` | `user`), `is_active`, `default_application_id`.
 
 ### Multi-tenant & Role Notes for the UI
-- **Never send `customer_id`** in any request body — the backend derives it automatically from the logged-in user's token.
+- **Never send `customer_id`, `tenant_id`, or `admin_id`** in a request body — the backend resolves the tenant from the logged-in user's database membership.
 - The user must have access to the **`constrix`** application (`app_id = "constrix"`). Otherwise every `/api/v1/*` call returns `403 Forbidden`.
 - **`SUPER_ADMIN`**: Does **not** have automatic Constrix access (`403 Forbidden`).
-- **`ADMIN`**: Represents one construction company; full access to own projects, members, categories, expenses, progress reports, dashboard, and attachments.
+- **`ADMIN`**: Owns one Constix tenant and has full access to that company's records, projects, members, categories, expenses, progress reports, dashboard, and attachments.
 - **`USER`**: Read-only access to assigned projects, expenses, active categories, and attachments; can create/update daily progress reports for assigned projects.
+- Business records are filtered by tenant in FastAPI. Tenant-aware foreign keys reject cross-tenant project, supplier, person, and category references in the database.
 
 ---
 
@@ -93,7 +94,7 @@ All routes below require Constix application access. ADMIN users can write; USER
 | `GET`, `POST` | `/api/v1/payments/` | List payment history with `project_id`, `person_id`, `date_from`, `date_to`; create (ADMIN). |
 | `GET` | `/api/v1/payments/{payment_id}` | View payment details. |
 
-Codes and numbers are generated on creation. Configure `numbering.projectCodePrefix`, `numbering.salesReceiptPrefix`, `numbering.purchasePrefix`, and `numbering.paymentPrefix` in the Constix application configuration. Defaults are `PRJ`, `RCPT`, `PUR`, and `PAY`; generated values use the prefix followed by a hyphen and an eight-digit database ID. Prefixes must be 1–16 letters, digits, underscores, or hyphens and start with a letter or digit. Changing a prefix affects new records only.
+Codes and numbers are generated on creation with an independent sequence for each tenant and record type. Configure `numbering.projectCodePrefix`, `numbering.salesReceiptPrefix`, `numbering.purchasePrefix`, and `numbering.paymentPrefix` in the Constix application configuration. Defaults are `PRJ`, `RCPT`, `PUR`, and `PAY`; generated values use the prefix followed by a hyphen and an eight-digit sequence number. Existing tenant counters continue after that tenant's highest saved number. Counter updates share the record transaction, so a rolled-back create does not consume a number. Prefixes must be 1–16 letters, digits, underscores, or hyphens and start with a letter or digit. Changing a prefix affects new records only.
 
 Project and person IDs are required for payments. A payment's payee type must match the selected active person. Date filters are inclusive and `date_from` cannot be after `date_to`.
 

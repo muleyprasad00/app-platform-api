@@ -16,6 +16,8 @@ from app.constix.dependencies import (
 from app.constix.models import (
     Attachment,
     AttachmentEntityType,
+    DailyProgress,
+    Expense,
     ProjectMember,
 )
 from app.constix.schemas import AttachmentCreate, AttachmentResponse
@@ -32,6 +34,38 @@ ALLOWED_FILE_TYPES = {
 }
 
 
+def _validate_related_entity(
+    db: Session,
+    tenant_id: int,
+    project_id: int,
+    entity_type: AttachmentEntityType,
+    entity_id: int,
+) -> None:
+    if entity_type == AttachmentEntityType.PROJECT:
+        valid = entity_id == project_id
+    elif entity_type == AttachmentEntityType.EXPENSE:
+        valid = db.scalar(
+            select(Expense.id).where(
+                Expense.id == entity_id,
+                Expense.tenant_id == tenant_id,
+                Expense.project_id == project_id,
+            )
+        ) is not None
+    else:
+        valid = db.scalar(
+            select(DailyProgress.id).where(
+                DailyProgress.id == entity_id,
+                DailyProgress.tenant_id == tenant_id,
+                DailyProgress.project_id == project_id,
+            )
+        ) is not None
+    if not valid:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Related record not found",
+        )
+
+
 def _get_accessible_attachment(
     db: Session,
     ctx: ConstixContext,
@@ -40,7 +74,7 @@ def _get_accessible_attachment(
     attachment = db.scalar(
         select(Attachment).where(
             Attachment.id == attachment_id,
-            Attachment.customer_id == ctx.customer_id,
+            Attachment.tenant_id == ctx.tenant_id,
         )
     )
     if attachment is None:
@@ -51,6 +85,7 @@ def _get_accessible_attachment(
             select(ProjectMember).where(
                 ProjectMember.project_id == attachment.project_id,
                 ProjectMember.user_id == ctx.user.id,
+                ProjectMember.tenant_id == ctx.tenant_id,
             )
         )
         if membership is None:
@@ -68,11 +103,14 @@ def list_attachments(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[Attachment]:
-    query = select(Attachment).where(Attachment.customer_id == ctx.customer_id)
+    query = select(Attachment).where(Attachment.tenant_id == ctx.tenant_id)
     if ctx.user.role == UserRole.USER.value:
         query = query.join(
             ProjectMember, ProjectMember.project_id == Attachment.project_id
-        ).where(ProjectMember.user_id == ctx.user.id)
+        ).where(
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
+        )
     if project_id is not None:
         query = query.where(Attachment.project_id == project_id)
     if related_entity_type is not None:
@@ -98,6 +136,13 @@ def register_attachment(
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> Attachment:
     project = get_accessible_project(db, ctx, request.project_id)
+    _validate_related_entity(
+        db,
+        ctx.tenant_id,
+        project.id,
+        request.related_entity_type,
+        request.related_entity_id,
+    )
     file_type = request.file_type.strip().lower()
     if file_type not in ALLOWED_FILE_TYPES:
         raise HTTPException(
@@ -106,11 +151,12 @@ def register_attachment(
         )
     safe_name = request.file_name.strip().replace("/", "_").replace("\\", "_")
     storage_key = (
-        f"constix/{ctx.customer_id}/{project.id}/"
+        f"constix/{ctx.tenant_id}/{project.id}/"
         f"{request.related_entity_type.value.lower()}/{uuid4().hex}_{safe_name}"
     )
     attachment = Attachment(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         project_id=project.id,
         related_entity_type=request.related_entity_type.value,
         related_entity_id=request.related_entity_id,

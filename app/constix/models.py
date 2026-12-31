@@ -11,6 +11,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -76,17 +77,28 @@ DEFAULT_EXPENSE_CATEGORIES: tuple[tuple[str, str], ...] = (
 class Project(Base):
     __tablename__ = "constix_projects"
     __table_args__ = (
-        UniqueConstraint("customer_id", "project_code", name="uq_constix_projects_customer_code"),
+        UniqueConstraint("tenant_id", "project_code", name="uq_constix_projects_tenant_code"),
+        UniqueConstraint("tenant_id", "id", name="uq_constix_projects_tenant_id_id"),
         CheckConstraint(
             "status IN ('PLANNING', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'CANCELLED')",
             name="ck_constix_projects_status",
         ),
         Index("ix_constix_projects_customer_status", "customer_id", "status"),
+        Index("ix_constix_projects_tenant_status", "tenant_id", "status"),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_projects_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     project_code: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -116,26 +128,43 @@ class Project(Base):
         back_populates="project", cascade="all, delete-orphan"
     )
     expenses: Mapped[list["Expense"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan"
+        back_populates="project", cascade="all, delete-orphan", overlaps="expenses"
     )
     daily_progress_reports: Mapped[list["DailyProgress"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
     sales_receipts: Mapped[list["SalesReceipt"]] = relationship(back_populates="project")
-    purchases: Mapped[list["Purchase"]] = relationship(back_populates="project")
-    payments: Mapped[list["Payment"]] = relationship(back_populates="project")
+    purchases: Mapped[list["Purchase"]] = relationship(
+        back_populates="project", overlaps="purchases"
+    )
+    payments: Mapped[list["Payment"]] = relationship(
+        back_populates="project", overlaps="payments"
+    )
 
 
 class ProjectMember(Base):
     __tablename__ = "constix_project_members"
     __table_args__ = (
         UniqueConstraint("project_id", "user_id", name="uq_constix_project_members_project_user"),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            ["constix_projects.tenant_id", "constix_projects.id"],
+            name="fk_constix_project_members_tenant_project",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id"],
+            ["constix_tenant_members.tenant_id", "constix_tenant_members.user_id"],
+            name="fk_constix_project_members_tenant_member",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_projects.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer, nullable=False, index=True
     )
+    tenant_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -153,11 +182,21 @@ class ExpenseCategory(Base):
     __tablename__ = "constix_expense_categories"
     __table_args__ = (
         UniqueConstraint("customer_id", "name", name="uq_constix_expense_categories_customer_name"),
+        UniqueConstraint("tenant_id", "id", name="uq_constix_expense_categories_tenant_id_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_expense_categories_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
@@ -166,7 +205,9 @@ class ExpenseCategory(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
-    expenses: Mapped[list["Expense"]] = relationship(back_populates="category")
+    expenses: Mapped[list["Expense"]] = relationship(
+        back_populates="category", overlaps="expenses,project"
+    )
 
 
 class Expense(Base):
@@ -178,18 +219,34 @@ class Expense(Base):
             name="ck_constix_expenses_payment_mode",
         ),
         Index("ix_constix_expenses_customer_project_date", "customer_id", "project_id", "expense_date"),
+        Index("ix_constix_expenses_tenant_project_date", "tenant_id", "project_id", "expense_date"),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            ["constix_projects.tenant_id", "constix_projects.id"],
+            name="fk_constix_expenses_tenant_project",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "category_id"],
+            ["constix_expense_categories.tenant_id", "constix_expense_categories.id"],
+            name="fk_constix_expenses_tenant_category",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_expenses_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    category_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_expense_categories.id", ondelete="RESTRICT"), nullable=False, index=True
-    )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    category_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     expense_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
@@ -209,8 +266,10 @@ class Expense(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
-    project: Mapped[Project] = relationship(back_populates="expenses")
-    category: Mapped[ExpenseCategory] = relationship(back_populates="expenses")
+    project: Mapped[Project] = relationship(back_populates="expenses", overlaps="expenses")
+    category: Mapped[ExpenseCategory] = relationship(
+        back_populates="expenses", overlaps="project,expenses"
+    )
 
     @property
     def project_code(self) -> Optional[str]:
@@ -239,15 +298,28 @@ class DailyProgress(Base):
         UniqueConstraint("project_id", "report_date", name="uq_constix_daily_progress_project_date"),
         CheckConstraint("workers_count >= 0", name="ck_constix_daily_progress_workers_non_negative"),
         Index("ix_constix_daily_progress_customer_project", "customer_id", "project_id"),
+        Index("ix_constix_daily_progress_tenant_project", "tenant_id", "project_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            ["constix_projects.tenant_id", "constix_projects.id"],
+            name="fk_constix_progress_tenant_project",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_progress_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     report_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     workers_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     weather: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -319,15 +391,27 @@ class Attachment(Base):
             "related_entity_type",
             "related_entity_id",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            ["constix_projects.tenant_id", "constix_projects.id"],
+            name="fk_constix_attachments_tenant_project",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_attachments_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_projects.id", ondelete="CASCADE"), nullable=False, index=True
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     related_entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
     related_entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -346,12 +430,22 @@ class Supplier(Base):
     __tablename__ = "constix_suppliers"
     __table_args__ = (
         UniqueConstraint("customer_id", "name", name="uq_constix_suppliers_customer_name"),
+        UniqueConstraint("tenant_id", "id", name="uq_constix_suppliers_tenant_id_id"),
         Index("ix_constix_suppliers_customer_active", "customer_id", "is_active"),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_suppliers_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     mobile_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
@@ -364,19 +458,31 @@ class Supplier(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
-    purchases: Mapped[list["Purchase"]] = relationship(back_populates="supplier")
+    purchases: Mapped[list["Purchase"]] = relationship(
+        back_populates="supplier", overlaps="purchases,project"
+    )
 
 
 class Person(Base):
     __tablename__ = "constix_people"
     __table_args__ = (
         CheckConstraint("person_type IN ('WORKER', 'CONTRACTOR')", name="ck_constix_people_type"),
+        UniqueConstraint("tenant_id", "id", name="uq_constix_people_tenant_id_id"),
         Index("ix_constix_people_customer_type_active", "customer_id", "person_type", "is_active"),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_people_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     person_type: Mapped[str] = mapped_column(String(16), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -390,28 +496,43 @@ class Person(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
-    payments: Mapped[list["Payment"]] = relationship(back_populates="person")
+    payments: Mapped[list["Payment"]] = relationship(
+        back_populates="person", overlaps="payments,project"
+    )
 
 
 class SalesReceipt(Base):
     __tablename__ = "constix_sales_receipts"
     __table_args__ = (
-        UniqueConstraint("customer_id", "receipt_number", name="uq_constix_receipts_customer_number"),
+        UniqueConstraint("tenant_id", "receipt_number", name="uq_constix_receipts_tenant_number"),
         CheckConstraint("amount > 0", name="ck_constix_receipts_amount_positive"),
         CheckConstraint(
             "payment_mode IN ('CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'OTHER')",
             name="ck_constix_receipts_payment_mode",
         ),
         Index("ix_constix_receipts_customer_project_date", "customer_id", "project_id", "payment_date"),
+        Index("ix_constix_receipts_tenant_project_date", "tenant_id", "project_id", "payment_date"),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            ["constix_projects.tenant_id", "constix_projects.id"],
+            name="fk_constix_receipts_tenant_project",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_receipts_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     receipt_number: Mapped[str] = mapped_column(String(32), nullable=False)
     customer_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
@@ -438,25 +559,41 @@ class SalesReceipt(Base):
 class Purchase(Base):
     __tablename__ = "constix_purchases"
     __table_args__ = (
-        UniqueConstraint("customer_id", "purchase_number", name="uq_constix_purchases_customer_number"),
+        UniqueConstraint("tenant_id", "purchase_number", name="uq_constix_purchases_tenant_number"),
         CheckConstraint("amount > 0", name="ck_constix_purchases_amount_positive"),
         CheckConstraint(
             "payment_status IN ('PAID', 'UNPAID', 'PARTIALLY_PAID')",
             name="ck_constix_purchases_payment_status",
         ),
         Index("ix_constix_purchases_customer_project_date", "customer_id", "project_id", "purchase_date"),
+        Index("ix_constix_purchases_tenant_project_date", "tenant_id", "project_id", "purchase_date"),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            ["constix_projects.tenant_id", "constix_projects.id"],
+            name="fk_constix_purchases_tenant_project",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "supplier_id"],
+            ["constix_suppliers.tenant_id", "constix_suppliers.id"],
+            name="fk_constix_purchases_tenant_supplier",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_purchases_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    supplier_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("constix_suppliers.id", ondelete="RESTRICT"), nullable=True, index=True
-    )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    supplier_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
     purchase_number: Mapped[str] = mapped_column(String(32), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
@@ -475,8 +612,10 @@ class Purchase(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
-    project: Mapped[Project] = relationship(back_populates="purchases")
-    supplier: Mapped[Optional[Supplier]] = relationship(back_populates="purchases")
+    project: Mapped[Project] = relationship(back_populates="purchases", overlaps="purchases")
+    supplier: Mapped[Optional[Supplier]] = relationship(
+        back_populates="purchases", overlaps="project,purchases"
+    )
 
     @property
     def project_name(self) -> Optional[str]:
@@ -490,7 +629,7 @@ class Purchase(Base):
 class Payment(Base):
     __tablename__ = "constix_payments"
     __table_args__ = (
-        UniqueConstraint("customer_id", "payment_number", name="uq_constix_payments_customer_number"),
+        UniqueConstraint("tenant_id", "payment_number", name="uq_constix_payments_tenant_number"),
         CheckConstraint("amount > 0", name="ck_constix_payments_amount_positive"),
         CheckConstraint(
             "payee_type IN ('WORKER', 'CONTRACTOR')", name="ck_constix_payments_payee_type"
@@ -501,18 +640,35 @@ class Payment(Base):
         ),
         Index("ix_constix_payments_customer_project_date", "customer_id", "project_id", "payment_date"),
         Index("ix_constix_payments_customer_person_date", "customer_id", "person_id", "payment_date"),
+        Index("ix_constix_payments_tenant_project_date", "tenant_id", "project_id", "payment_date"),
+        Index("ix_constix_payments_tenant_person_date", "tenant_id", "person_id", "payment_date"),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            ["constix_projects.tenant_id", "constix_projects.id"],
+            name="fk_constix_payments_tenant_project",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "person_id"],
+            ["constix_people.tenant_id", "constix_people.id"],
+            name="fk_constix_payments_tenant_person",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["constix_tenants.id", "constix_tenants.owner_admin_id"],
+            name="fk_constix_payments_tenant_owner",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    person_id: Mapped[int] = mapped_column(
-        ForeignKey("constix_people.id", ondelete="RESTRICT"), nullable=False, index=True
-    )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    person_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     payment_number: Mapped[str] = mapped_column(String(32), nullable=False)
     payee_type: Mapped[str] = mapped_column(String(16), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
@@ -529,8 +685,10 @@ class Payment(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
-    project: Mapped[Project] = relationship(back_populates="payments")
-    person: Mapped[Person] = relationship(back_populates="payments")
+    project: Mapped[Project] = relationship(back_populates="payments", overlaps="payments")
+    person: Mapped[Person] = relationship(
+        back_populates="payments", overlaps="project,payments"
+    )
 
     @property
     def project_name(self) -> Optional[str]:
@@ -539,3 +697,23 @@ class Payment(Base):
     @property
     def person_name(self) -> Optional[str]:
         return self.person.name if self.person else None
+
+
+class ConstixNumberSequence(Base):
+    """Transactional numbering counters, independent for each tenant and series."""
+
+    __tablename__ = "constix_number_sequences"
+    __table_args__ = (
+        CheckConstraint(
+            "series IN ('PROJECT', 'SALES_RECEIPT', 'PURCHASE', 'PAYMENT')",
+            name="ck_constix_number_sequences_series",
+        ),
+        CheckConstraint("next_number > 0", name="ck_constix_number_sequences_positive"),
+        Index("ix_constix_number_sequences_tenant", "tenant_id"),
+    )
+
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    series: Mapped[str] = mapped_column(String(32), primary_key=True)
+    next_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)

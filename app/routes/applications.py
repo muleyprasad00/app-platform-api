@@ -61,7 +61,7 @@ def get_application(db: Session, app_id: str) -> Application:
 
 def can_access_application(db: Session, user: User, application: Application) -> bool:
     if user.role == UserRole.SUPER_ADMIN.value:
-        return application.is_default and application.is_active
+        return True
     if not application.is_active:
         return False
     if application.is_default:

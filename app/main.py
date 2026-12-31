@@ -161,10 +161,14 @@ app.include_router(constix_dashboard_router)
 app.include_router(constix_attachments_router)
 
 # Keep CORS outside FastAPI's error middleware so browser clients can read 500 responses.
+fastapi_app = app
 app = CORSMiddleware(
-    app=app,
+    app=fastapi_app,
     allow_origins=settings.allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Accept", "Authorization", "Content-Type", "Origin", "X-Requested-With"],
 )
+# Keep FastAPI's dependency override map reachable to ASGI test clients through
+# the outer CORS middleware. Both references point to the same mapping.
+app.dependency_overrides = fastapi_app.dependency_overrides

@@ -26,11 +26,11 @@ from app.models import UserRole
 router = APIRouter(prefix="/api/v1/expenses", tags=["constix-expenses"])
 
 
-def _get_customer_category(db: Session, customer_id: int, category_id: int) -> ExpenseCategory:
+def _get_customer_category(db: Session, tenant_id: int, category_id: int) -> ExpenseCategory:
     category = db.scalar(
         select(ExpenseCategory).where(
             ExpenseCategory.id == category_id,
-            ExpenseCategory.customer_id == customer_id,
+            ExpenseCategory.tenant_id == tenant_id,
             ExpenseCategory.is_active.is_(True),
         )
     )
@@ -51,7 +51,7 @@ def _get_accessible_expense(
 ) -> Expense:
     query = select(Expense).where(
         Expense.id == expense_id,
-        Expense.customer_id == ctx.customer_id,
+        Expense.tenant_id == ctx.tenant_id,
     )
     if not include_archived:
         query = query.where(Expense.is_archived.is_(False))
@@ -64,6 +64,7 @@ def _get_accessible_expense(
             select(ProjectMember).where(
                 ProjectMember.project_id == expense.project_id,
                 ProjectMember.user_id == ctx.user.id,
+                ProjectMember.tenant_id == ctx.tenant_id,
             )
         )
         if membership is None:
@@ -84,13 +85,16 @@ def list_expenses(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> PaginatedExpensesResponse:
-    query = select(Expense).where(Expense.customer_id == ctx.customer_id)
+    query = select(Expense).where(Expense.tenant_id == ctx.tenant_id)
     if not include_archived:
         query = query.where(Expense.is_archived.is_(False))
     if ctx.user.role == UserRole.USER.value:
         query = query.join(
             ProjectMember, ProjectMember.project_id == Expense.project_id
-        ).where(ProjectMember.user_id == ctx.user.id)
+        ).where(
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
+        )
     if project_id is not None:
         query = query.where(Expense.project_id == project_id)
     if category_id is not None:
@@ -134,9 +138,10 @@ def create_expense(
     ctx: ConstixContext = Depends(require_constix_admin),
 ) -> Expense:
     project = get_accessible_project(db, ctx, request.project_id)
-    category = _get_customer_category(db, ctx.customer_id, request.category_id)
+    category = _get_customer_category(db, ctx.tenant_id, request.category_id)
     expense = Expense(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         project_id=project.id,
         category_id=category.id,
         amount=request.amount,
@@ -163,7 +168,7 @@ def update_expense(
     expense = _get_accessible_expense(db, ctx, expense_id)
     updates = request.model_dump(exclude_unset=True)
     if "category_id" in updates and updates["category_id"] is not None:
-        _get_customer_category(db, ctx.customer_id, updates["category_id"])
+        _get_customer_category(db, ctx.tenant_id, updates["category_id"])
     if "payment_mode" in updates and updates["payment_mode"] is not None:
         updates["payment_mode"] = updates["payment_mode"].value
 

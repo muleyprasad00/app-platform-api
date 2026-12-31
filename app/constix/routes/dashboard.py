@@ -36,13 +36,16 @@ router = APIRouter(prefix="/api/v1/dashboard", tags=["constix-dashboard"])
 
 def _accessible_project_ids_subquery(ctx: ConstixContext):
     query = select(Project.id).where(
-        Project.customer_id == ctx.customer_id,
+        Project.tenant_id == ctx.tenant_id,
         Project.is_archived.is_(False),
     )
     if ctx.user.role == UserRole.USER.value:
         query = query.join(
             ProjectMember, ProjectMember.project_id == Project.id
-        ).where(ProjectMember.user_id == ctx.user.id)
+        ).where(
+            ProjectMember.user_id == ctx.user.id,
+            ProjectMember.tenant_id == ctx.tenant_id,
+        )
     return query
 
 
@@ -63,7 +66,7 @@ def get_dashboard_summary(
 
     total_expenses = db.scalar(
         select(func.coalesce(func.sum(Expense.amount), 0)).where(
-            Expense.customer_id == ctx.customer_id,
+            Expense.tenant_id == ctx.tenant_id,
             Expense.project_id.in_(project_ids),
             Expense.is_archived.is_(False),
         )
@@ -90,7 +93,7 @@ def get_project_dashboard(
 
     total_expenses = db.scalar(
         select(func.coalesce(func.sum(Expense.amount), 0)).where(
-            Expense.customer_id == ctx.customer_id,
+            Expense.tenant_id == ctx.tenant_id,
             Expense.project_id == project.id,
             Expense.is_archived.is_(False),
         )
@@ -105,7 +108,7 @@ def get_project_dashboard(
         )
         .join(Expense, Expense.category_id == ExpenseCategory.id)
         .where(
-            Expense.customer_id == ctx.customer_id,
+            Expense.tenant_id == ctx.tenant_id,
             Expense.project_id == project.id,
             Expense.is_archived.is_(False),
         )
@@ -126,7 +129,7 @@ def get_project_dashboard(
         select(DailyProgress)
         .options(selectinload(DailyProgress.activities))
         .where(
-            DailyProgress.customer_id == ctx.customer_id,
+            DailyProgress.tenant_id == ctx.tenant_id,
             DailyProgress.project_id == project.id,
             DailyProgress.is_archived.is_(False),
         )
@@ -139,7 +142,7 @@ def get_project_dashboard(
             select(ProgressActivity)
             .join(DailyProgress, DailyProgress.id == ProgressActivity.progress_id)
             .where(
-                DailyProgress.customer_id == ctx.customer_id,
+                DailyProgress.tenant_id == ctx.tenant_id,
                 DailyProgress.project_id == project.id,
                 DailyProgress.is_archived.is_(False),
             )
@@ -171,7 +174,7 @@ def get_expense_report(
     project_ids = _accessible_project_ids_subquery(ctx)
 
     filters = [
-        Expense.customer_id == ctx.customer_id,
+        Expense.tenant_id == ctx.tenant_id,
         Expense.project_id.in_(project_ids),
         Expense.is_archived.is_(False),
     ]

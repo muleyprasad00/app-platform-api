@@ -22,11 +22,13 @@ from app.models import UserRole
 router = APIRouter(prefix="/api/v1/expense-categories", tags=["constix-expense-categories"])
 
 
-def _seed_default_categories_if_empty(db: Session, customer_id: int) -> None:
+def _seed_default_categories_if_empty(
+    db: Session, tenant_id: int, owner_admin_id: int
+) -> None:
     existing_names = {
         name.upper()
         for name in db.scalars(
-            select(ExpenseCategory.name).where(ExpenseCategory.customer_id == customer_id)
+            select(ExpenseCategory.name).where(ExpenseCategory.tenant_id == tenant_id)
         )
     }
     missing = [
@@ -38,7 +40,8 @@ def _seed_default_categories_if_empty(db: Session, customer_id: int) -> None:
         for name, description in missing:
             db.add(
                 ExpenseCategory(
-                    customer_id=customer_id,
+                    customer_id=owner_admin_id,
+                    tenant_id=tenant_id,
                     name=name,
                     description=description,
                     is_active=True,
@@ -47,11 +50,11 @@ def _seed_default_categories_if_empty(db: Session, customer_id: int) -> None:
         db.commit()
 
 
-def _get_customer_category(db: Session, customer_id: int, category_id: int) -> ExpenseCategory:
+def _get_customer_category(db: Session, tenant_id: int, category_id: int) -> ExpenseCategory:
     category = db.scalar(
         select(ExpenseCategory).where(
             ExpenseCategory.id == category_id,
-            ExpenseCategory.customer_id == customer_id,
+            ExpenseCategory.tenant_id == tenant_id,
         )
     )
     if category is None:
@@ -68,8 +71,8 @@ def list_expense_categories(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(get_constix_context),
 ) -> list[ExpenseCategory]:
-    _seed_default_categories_if_empty(db, ctx.customer_id)
-    query = select(ExpenseCategory).where(ExpenseCategory.customer_id == ctx.customer_id)
+    _seed_default_categories_if_empty(db, ctx.tenant_id, ctx.owner_admin_id)
+    query = select(ExpenseCategory).where(ExpenseCategory.tenant_id == ctx.tenant_id)
     if ctx.user.role == UserRole.USER.value or not include_inactive:
         query = query.where(ExpenseCategory.is_active.is_(True))
     return list(db.scalars(query.order_by(ExpenseCategory.name)))
@@ -84,7 +87,7 @@ def create_expense_category(
     name = request.name.strip().upper()
     existing = db.scalar(
         select(ExpenseCategory).where(
-            ExpenseCategory.customer_id == ctx.customer_id,
+            ExpenseCategory.tenant_id == ctx.tenant_id,
             ExpenseCategory.name == name,
         )
     )
@@ -95,6 +98,7 @@ def create_expense_category(
         )
     category = ExpenseCategory(
         customer_id=ctx.customer_id,
+        tenant_id=ctx.tenant_id,
         name=name,
         description=request.description,
         is_active=True,
@@ -112,13 +116,13 @@ def update_expense_category(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(require_constix_admin),
 ) -> ExpenseCategory:
-    category = _get_customer_category(db, ctx.customer_id, category_id)
+    category = _get_customer_category(db, ctx.tenant_id, category_id)
     updates = request.model_dump(exclude_unset=True)
     if "name" in updates and updates["name"] is not None:
         name = updates["name"].strip().upper()
         existing = db.scalar(
             select(ExpenseCategory).where(
-                ExpenseCategory.customer_id == ctx.customer_id,
+                ExpenseCategory.tenant_id == ctx.tenant_id,
                 ExpenseCategory.name == name,
                 ExpenseCategory.id != category.id,
             )
@@ -144,7 +148,7 @@ def update_expense_category_status(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(require_constix_admin),
 ) -> ExpenseCategory:
-    category = _get_customer_category(db, ctx.customer_id, category_id)
+    category = _get_customer_category(db, ctx.tenant_id, category_id)
     category.is_active = request.is_active
     db.commit()
     db.refresh(category)
@@ -157,6 +161,6 @@ def deactivate_expense_category(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(require_constix_admin),
 ) -> None:
-    category = _get_customer_category(db, ctx.customer_id, category_id)
+    category = _get_customer_category(db, ctx.tenant_id, category_id)
     category.is_active = False
     db.commit()

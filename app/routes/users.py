@@ -7,14 +7,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password, require_admin, require_super_admin
+from app.constix.numbering import initialize_tenant_number_sequences
 from app.database import get_db
-from app.models import Application, User, UserRole
+from app.models import (
+    Application,
+    ConstixTenant,
+    ConstixTenantMember,
+    User,
+    UserRole,
+)
 from app.routes.applications import can_access_application
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 
 class UserCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     name: str = Field(min_length=1, max_length=255)
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=8)
@@ -25,6 +34,8 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     name: Optional[str] = Field(default=None, min_length=1, max_length=255)
     email: Optional[str] = Field(default=None, min_length=3, max_length=255)
     password: Optional[str] = Field(default=None, min_length=8)
@@ -171,6 +182,23 @@ def create_user(
         default_application_id=request.default_application_id,
     )
     db.add(user)
+    db.flush()
+    if role == UserRole.ADMIN.value:
+        tenant = ConstixTenant(owner_admin_id=user.id, name=user.name, is_active=True)
+        db.add(tenant)
+        db.flush()
+        db.add(ConstixTenantMember(tenant_id=tenant.id, user_id=user.id))
+        initialize_tenant_number_sequences(db, tenant.id)
+    elif current_user.role == UserRole.ADMIN.value:
+        membership = db.scalar(
+            select(ConstixTenantMember).where(ConstixTenantMember.user_id == current_user.id)
+        )
+        if membership is None:
+            raise HTTPException(
+                status_code=409,
+                detail="The Admin account has no Constix tenant; tenant setup is required first",
+            )
+        db.add(ConstixTenantMember(tenant_id=membership.tenant_id, user_id=user.id))
     db.commit()
     db.refresh(user)
     return user
@@ -214,6 +242,11 @@ def update_user(
             raise HTTPException(status_code=422, detail="A Super Admin role cannot be assigned through this API")
         if current_user.role == UserRole.ADMIN.value and role != UserRole.USER.value:
             raise HTTPException(status_code=403, detail="Admins cannot change managed users to ADMIN")
+        if role != user.role:
+            raise HTTPException(
+                status_code=409,
+                detail="Changing a user's platform role requires an explicit tenant migration",
+            )
         updates["role"] = role
     if "email" in updates:
         email = updates["email"].strip().lower()
@@ -269,6 +302,13 @@ def delete_user(
     current_user: User = Depends(require_super_admin),
 ) -> None:
     user = get_managed_user(db, current_user, user_id)
+    if db.scalar(
+        select(ConstixTenant.id).where(ConstixTenant.owner_admin_id == user.id)
+    ) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="An Admin who owns a Constix tenant cannot be deleted until the tenant is transferred or archived",
+        )
     db.delete(user)
     db.commit()
 

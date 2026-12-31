@@ -74,6 +74,9 @@ class User(Base):
     applications: Mapped[list["Application"]] = relationship(
         "Application", secondary="user_app_assignments", back_populates="users"
     )
+    constix_membership: Mapped[Optional["ConstixTenantMember"]] = relationship(
+        back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
 
     @validates("role")
     def validate_role(self, _key: str, value: str | UserRole) -> str:
@@ -134,3 +137,54 @@ class AppConfig(Base):
     )
 
     application: Mapped[Application] = relationship(back_populates="config")
+
+
+class ConstixTenant(Base):
+    """A company workspace in Constix, owned by one platform Admin account."""
+
+    __tablename__ = "constix_tenants"
+    __table_args__ = (
+        UniqueConstraint("owner_admin_id", name="uq_constix_tenants_owner_admin"),
+        UniqueConstraint("id", "owner_admin_id", name="uq_constix_tenants_id_owner_admin"),
+        Index("ix_constix_tenants_is_active", "is_active"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_admin_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    owner_admin: Mapped[User] = relationship(foreign_keys=[owner_admin_id])
+    members: Mapped[list["ConstixTenantMember"]] = relationship(
+        back_populates="tenant", cascade="all, delete-orphan"
+    )
+
+
+class ConstixTenantMember(Base):
+    """Maps a platform identity to its single Constix company tenant."""
+
+    __tablename__ = "constix_tenant_members"
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_constix_tenant_members_user"),
+        UniqueConstraint("tenant_id", "user_id", name="uq_constix_tenant_members_tenant_user"),
+        Index("ix_constix_tenant_members_tenant", "tenant_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    tenant: Mapped[ConstixTenant] = relationship(back_populates="members")
+    user: Mapped[User] = relationship(back_populates="constix_membership")

@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -41,7 +41,17 @@ def get_engine() -> Engine:
     try:
         database_url = _get_database_url()
         connect_args = {"check_same_thread": False} if database_url.startswith("sqlite://") else {}
-        return create_engine(database_url, pool_pre_ping=True, connect_args=connect_args)
+        engine = create_engine(database_url, pool_pre_ping=True, connect_args=connect_args)
+        if database_url.startswith("sqlite://"):
+            @event.listens_for(engine, "connect")
+            def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+                cursor = dbapi_connection.cursor()
+                try:
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                finally:
+                    cursor.close()
+
+        return engine
     except (ImportError, SQLAlchemyError) as exc:
         raise DatabaseConfigurationError(
             "DATABASE_URL is invalid or the PostgreSQL driver is unavailable."
