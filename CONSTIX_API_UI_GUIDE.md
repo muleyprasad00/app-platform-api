@@ -8,18 +8,22 @@ OpenAPI Schema: `http://127.0.0.1:8000/openapi.json`
 
 ## Development status (2026-12-31)
 
-This snapshot is based on the API and console source in the workspace. It is a code review, not a live deployment check.
+The source now includes the requested simplified Constix modules. API source and the checked-in UI configuration have been reviewed, and the Angular production build and API OpenAPI import completed successfully. The database migration has not been applied to a live database.
 
-| Area | Status |
+| Module | API/UI status |
 |---|---|
-| Constix API | Implemented: project/member, expense category, expense, progress, dashboard/report, and attachment metadata route modules are registered under `/api/v1`. |
-| Authentication and access | Implemented in API dependencies: bearer identity, application access, customer scoping, and role checks. |
-| Console framework | Implemented: dynamic navigation, API-backed configured grids/actions, dynamic form dialog, detail renderer, and dashboard renderer. |
-| Constix screens | Not yet connected in this repository: no Constix app `config.json` was found to bind screens/actions to these endpoints. |
-| Attachments | Metadata endpoints exist; file upload/download bytes need an external storage integration. |
-| Verification | No live service/deployment check was performed for this update. |
+| Dashboard and Projects | Existing modules retained. |
+| Sales & Receipts | Create, edit, details, project/date history filters. |
+| Purchases | Create, edit, supplier selection, and Paid/Unpaid/Partially Paid status. |
+| Payments | Shared worker/contractor payments; project and person are required; history filters by project, person, and date. |
+| Workers & Contractors | Create, edit, activate/deactivate, and payment history; payment form supports create-and-select. |
+| Other Expenses and Expense Categories | Existing expense/category flow retained; default categories focus on non-purchase and non-payment costs. |
+| Suppliers | Customer-scoped create, edit, activation, and selection in Purchases. |
+| Daily Progress and Attachments | Existing API routes are preserved and omitted from the Constix sidebar configuration. |
 
-The next integration work is to author the Constix app configuration, map each page and action to the API request/response shapes (including expense pagination and filters), and verify role-specific behavior. See the [console architecture assessment](../app-platform-console/ARCHITECTURE_ASSESSMENT.md) for the UI component inventory and gaps.
+The checked-in `constix.config.json` is seeded into an empty Constix application config row at API startup. Existing non-empty database configuration remains authoritative. All writes use the authenticated customer context; request schemas reject `customer_id`.
+
+See the endpoint summary below and the [console architecture assessment](../app-platform-console/ARCHITECTURE_ASSESSMENT.md). No live deployment or database migration was performed.
 
 ---
 ## 1. Authentication & Access Rules
@@ -65,7 +69,47 @@ Content-Type: application/json
 | `AttachmentEntityType` | `EXPENSE`, `DAILY_PROGRESS`, `PROJECT` |
 
 Default expense categories (auto-seeded on first `GET /api/v1/expense-categories/` per customer):
-`MATERIAL`, `LABOUR`, `TRANSPORT`, `EQUIPMENT`, `ELECTRICITY`, `WATER`, `OTHER`
+`TRANSPORT`, `ELECTRICITY`, `WATER`, `FUEL`, `MISCELLANEOUS`
+
+The Other Expenses module is for costs outside Purchases and Payments. Existing customer-defined categories and records are preserved.
+
+## 2A. Sales & Receipts, Purchases, Payments, People and Suppliers
+
+All routes below require Constix application access. ADMIN users can write; USER users can read records only for projects assigned to them. Customer ownership is derived from the authenticated user and cannot be set in request bodies.
+
+| Method | Path | Description |
+|---|---|---|
+| `GET`, `POST` | `/api/v1/suppliers/` | List active suppliers; ADMIN can include inactive. Create supplier (ADMIN). |
+| `PUT` | `/api/v1/suppliers/{supplier_id}` | Edit supplier (ADMIN). |
+| `PATCH` | `/api/v1/suppliers/{supplier_id}/status` | Activate/deactivate supplier (ADMIN). |
+| `GET`, `POST` | `/api/v1/people/` | List people, optionally filter `person_type`; create worker/contractor (ADMIN). |
+| `PUT` | `/api/v1/people/{person_id}` | Edit person (ADMIN). |
+| `PATCH` | `/api/v1/people/{person_id}/status` | Activate/deactivate person (ADMIN). |
+| `GET` | `/api/v1/people/{person_id}/payments` | Payment history; accepts `project_id`, `date_from`, `date_to`. |
+| `GET`, `POST` | `/api/v1/sales-receipts/` | List receipt history with `project_id`, `date_from`, `date_to`; create receipt (ADMIN). |
+| `GET`, `PUT` | `/api/v1/sales-receipts/{receipt_id}` | View or edit a receipt (ADMIN for edit). |
+| `GET`, `POST` | `/api/v1/purchases/` | List purchases with project, supplier, date, and payment status filters; create (ADMIN). |
+| `GET`, `PUT` | `/api/v1/purchases/{purchase_id}` | View or edit a purchase (ADMIN for edit). |
+| `GET`, `POST` | `/api/v1/payments/` | List payment history with `project_id`, `person_id`, `date_from`, `date_to`; create (ADMIN). |
+| `GET` | `/api/v1/payments/{payment_id}` | View payment details. |
+
+Codes and numbers are generated on creation. Configure `numbering.projectCodePrefix`, `numbering.salesReceiptPrefix`, `numbering.purchasePrefix`, and `numbering.paymentPrefix` in the Constix application configuration. Defaults are `PRJ`, `RCPT`, `PUR`, and `PAY`; generated values use the prefix followed by a hyphen and an eight-digit database ID. Prefixes must be 1–16 letters, digits, underscores, or hyphens and start with a letter or digit. Changing a prefix affects new records only.
+
+Project and person IDs are required for payments. A payment's payee type must match the selected active person. Date filters are inclusive and `date_from` cannot be after `date_to`.
+
+Example payment request:
+
+```json
+{
+  "project_id": 12,
+  "person_id": 34,
+  "payee_type": "WORKER",
+  "amount": "850.00",
+  "payment_date": "2026-12-31",
+  "payment_mode": "UPI",
+  "notes": "Site work"
+}
+```
 
 ---
 
@@ -75,7 +119,7 @@ Default expense categories (auto-seeded on first `GET /api/v1/expense-categories
 |---|---|---|---|
 | `GET` | `/api/v1/projects/` | ADMIN / USER | List accessible projects. Query: `status`, `include_archived` (`false`) |
 | `GET` | `/api/v1/projects/{project_id}` | ADMIN / USER | Project details |
-| `POST` | `/api/v1/projects/` | ADMIN | Create project (`201`) |
+| `POST` | `/api/v1/projects/` | ADMIN | Create project with auto-generated `project_code` (`201`) |
 | `PUT` | `/api/v1/projects/{project_id}` | ADMIN | Update project (partial fields allowed) |
 | `PATCH` | `/api/v1/projects/{project_id}/status` | ADMIN | Update status only |
 | `DELETE` | `/api/v1/projects/{project_id}` | ADMIN | Archive project (`is_archived = true`, `204`) |
@@ -87,7 +131,6 @@ Default expense categories (auto-seeded on first `GET /api/v1/expense-categories
 ```json
 {
   "name": "Green Valley Apartments",
-  "project_code": "GVA-001",
   "description": "Residential block A",
   "location": "Pune",
   "start_date": "2026-12-01",
@@ -97,6 +140,7 @@ Default expense categories (auto-seeded on first `GET /api/v1/expense-categories
   "status": "PLANNING"
 }
 ```
+The response includes an automatically generated `project_code`; do not send one in the request.
 
 ### `PATCH /api/v1/projects/{project_id}/status`
 ```json
@@ -281,6 +325,6 @@ Max `file_size`: `10485760` bytes (10 MB).
 | `401` | Missing, expired, or invalid Bearer token |
 | `403` | No Constrix app access or insufficient role |
 | `404` | Record not found (also returned for cross-customer or unassigned project IDs) |
-| `409` | Duplicate `project_code`, category `name`, project member, or `(project_id, report_date)` |
+| `409` | Duplicate category `name`, project member, or `(project_id, report_date)` |
 | `422` | Validation error (e.g. `amount <= 0`, `completion_percentage` outside `0..100`, invalid file type/size) |
 

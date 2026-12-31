@@ -106,7 +106,7 @@ Edit `.env` to configure the application:
 | `APP_VERSION` | API version shown in the OpenAPI document | `0.1.0` |
 | `APP_DESCRIPTION` | FastAPI application description | `A lightweight backend API for the App Platform.` |
 | `ENVIRONMENT` | Deployment environment (`development` or `production`) | `development` |
-| `ALLOWED_ORIGINS` | JSON array of frontend origins permitted by CORS | `["http://localhost:4200"]` |
+| `ALLOWED_ORIGINS` | JSON array of frontend origins permitted by CORS | `["http://localhost:4200","http://127.0.0.1:4200"]` |
 | `GITHUB_TOKEN` | Fine-grained GitHub Personal Access Token; keep this server-side | Empty |
 | `GITHUB_OWNER` | GitHub user or organization that owns the repository | Empty |
 | `GITHUB_REPOSITORY` | Configuration repository name | `app-ui-config` |
@@ -129,7 +129,7 @@ records. An Admin account is the customer boundary: USER accounts managed by
 that Admin inherit its application access.
 
 For Angular's local development server, keep
-`ALLOWED_ORIGINS=["http://localhost:4200"]`. To allow additional frontends,
+`ALLOWED_ORIGINS=["http://localhost:4200","http://127.0.0.1:4200"]`. To allow additional frontends,
 include their full origins in the JSON array, for example
 `ALLOWED_ORIGINS=["http://localhost:4200","https://app.example.com"]`.
 Origins must include the scheme and must not include a path.
@@ -456,8 +456,8 @@ application settings:
 Use the full frontend origin, including its scheme and port if applicable, and
 do not include a path. To allow both the deployed frontend and local Angular
 development, include both origins, for example
-`["https://<your-frontend-domain>","http://localhost:4200"]`. The default
-`ALLOWED_ORIGINS` value is `["http://localhost:4200"]`. Update the Render value
+`["https://<your-frontend-domain>","http://localhost:4200"]`. The local default
+`ALLOWED_ORIGINS` value is `["http://localhost:4200","http://127.0.0.1:4200"]`. Update the Render value
 when the frontend origin is known; do not use a placeholder in production.
 
 Render supplies `PORT` to the running service. Do not set it manually. Do not

@@ -1,6 +1,7 @@
 """Application entry point for the App Platform API."""
 
 from contextlib import asynccontextmanager
+import json
 import logging
 from pathlib import Path
 
@@ -13,9 +14,10 @@ from sqlalchemy import select
 from app.auth import hash_password
 from app.core.config import settings
 from app.database import get_session_factory
-from app.models import Application, User, UserRole
+from app.models import AppConfig, Application, User, UserRole
 from app.constix.routes.attachments import router as constix_attachments_router
 from app.constix.routes.categories import router as constix_categories_router
+from app.constix.routes.commerce import router as constix_commerce_router
 from app.constix.routes.dashboard import router as constix_dashboard_router
 from app.constix.routes.expenses import router as constix_expenses_router
 from app.constix.routes.progress import router as constix_progress_router
@@ -55,6 +57,37 @@ async def lifespan(_: FastAPI):
                     default_app.is_default = True
 
             db.commit()
+
+            # Seed the checked-in Constix navigation only when its database config is empty.
+            constix_app = db.scalar(
+                select(Application).where(Application.app_id == settings.constix_app_id)
+            )
+            constix_config_path = Path(__file__).resolve().parents[1] / "constix.config.json"
+            if constix_app is not None and constix_config_path.is_file():
+                try:
+                    configured_navigation = json.loads(
+                        constix_config_path.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError):
+                    logger.exception("Could not read the checked-in Constix UI configuration")
+                else:
+                    if isinstance(configured_navigation, dict):
+                        app_config = db.scalar(
+                            select(AppConfig).where(AppConfig.application_id == constix_app.id)
+                        )
+                        if app_config is None:
+                            db.add(
+                                AppConfig(
+                                    application_id=constix_app.id,
+                                    config=configured_navigation,
+                                    version=1,
+                                )
+                            )
+                            db.commit()
+                        elif not app_config.config:
+                            app_config.config = configured_navigation
+                            app_config.version += 1
+                            db.commit()
 
             if bool(settings.super_admin_email) != bool(settings.super_admin_password):
                 raise RuntimeError(
@@ -111,14 +144,6 @@ app = FastAPI(
     ],
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.allowed_origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Accept", "Authorization", "Content-Type", "Origin", "X-Requested-With"],
-)
-
 app.include_router(health_router, prefix="/api")
 app.include_router(database_router)
 app.include_router(github_router, prefix="/api")
@@ -130,6 +155,16 @@ app.include_router(ai_router)
 app.include_router(constix_projects_router)
 app.include_router(constix_expenses_router)
 app.include_router(constix_categories_router)
+app.include_router(constix_commerce_router)
 app.include_router(constix_progress_router)
 app.include_router(constix_dashboard_router)
 app.include_router(constix_attachments_router)
+
+# Keep CORS outside FastAPI's error middleware so browser clients can read 500 responses.
+app = CORSMiddleware(
+    app=app,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Accept", "Authorization", "Content-Type", "Origin", "X-Requested-With"],
+)

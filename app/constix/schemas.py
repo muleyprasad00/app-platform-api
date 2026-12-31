@@ -4,14 +4,189 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.constix.models import ActivityStatus, AttachmentEntityType, PaymentMode, ProjectStatus
+from app.constix.models import (
+    ActivityStatus,
+    AttachmentEntityType,
+    PaymentMode,
+    PersonType,
+    ProjectStatus,
+    PurchasePaymentStatus,
+)
+
+
+class CustomerScopedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class ActiveStatusUpdate(CustomerScopedRequest):
+    is_active: bool
+
+
+class SupplierCreate(CustomerScopedRequest):
+    name: str = Field(min_length=1, max_length=255)
+    mobile_number: Optional[str] = Field(default=None, max_length=32)
+    notes: Optional[str] = None
+
+
+class SupplierUpdate(CustomerScopedRequest):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    mobile_number: Optional[str] = Field(default=None, max_length=32)
+    notes: Optional[str] = None
+
+
+class SupplierResponse(BaseModel):
+    id: int
+    customer_id: int
+    name: str
+    mobile_number: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PersonCreate(CustomerScopedRequest):
+    person_type: PersonType
+    name: str = Field(min_length=1, max_length=255)
+    mobile_number: Optional[str] = Field(default=None, max_length=32)
+    notes: Optional[str] = None
+
+
+class PersonUpdate(CustomerScopedRequest):
+    person_type: Optional[PersonType] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    mobile_number: Optional[str] = Field(default=None, max_length=32)
+    notes: Optional[str] = None
+
+
+class PersonResponse(BaseModel):
+    id: int
+    customer_id: int
+    person_type: str
+    name: str
+    mobile_number: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class SalesReceiptCreate(CustomerScopedRequest):
+    project_id: int = Field(gt=0)
+    customer_name: Optional[str] = Field(default=None, max_length=255)
+    amount: Decimal = Field(gt=0)
+    payment_date: date
+    payment_mode: PaymentMode
+    notes: Optional[str] = None
+
+
+class SalesReceiptUpdate(CustomerScopedRequest):
+    project_id: Optional[int] = Field(default=None, gt=0)
+    customer_name: Optional[str] = Field(default=None, max_length=255)
+    amount: Optional[Decimal] = Field(default=None, gt=0)
+    payment_date: Optional[date] = None
+    payment_mode: Optional[PaymentMode] = None
+    notes: Optional[str] = None
+
+
+class SalesReceiptResponse(BaseModel):
+    id: int
+    customer_id: int
+    project_id: int
+    project_name: Optional[str] = None
+    receipt_number: str
+    customer_name: Optional[str] = None
+    amount: Decimal
+    payment_date: date
+    payment_mode: str
+    notes: Optional[str] = None
+    created_by: Optional[int] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PurchaseCreate(CustomerScopedRequest):
+    project_id: int = Field(gt=0)
+    supplier_id: Optional[int] = Field(default=None, gt=0)
+    description: str = Field(min_length=1)
+    amount: Decimal = Field(gt=0)
+    purchase_date: date
+    payment_status: PurchasePaymentStatus = PurchasePaymentStatus.UNPAID
+    notes: Optional[str] = None
+
+
+class PurchaseUpdate(CustomerScopedRequest):
+    project_id: Optional[int] = Field(default=None, gt=0)
+    supplier_id: Optional[int] = Field(default=None, gt=0)
+    description: Optional[str] = Field(default=None, min_length=1)
+    amount: Optional[Decimal] = Field(default=None, gt=0)
+    purchase_date: Optional[date] = None
+    payment_status: Optional[PurchasePaymentStatus] = None
+    notes: Optional[str] = None
+
+
+class PurchaseResponse(BaseModel):
+    id: int
+    customer_id: int
+    project_id: int
+    project_name: Optional[str] = None
+    supplier_id: Optional[int] = None
+    supplier_name: Optional[str] = None
+    purchase_number: str
+    description: str
+    amount: Decimal
+    purchase_date: date
+    payment_status: str
+    notes: Optional[str] = None
+    created_by: Optional[int] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PaymentCreate(CustomerScopedRequest):
+    project_id: int = Field(gt=0)
+    person_id: int = Field(gt=0)
+    payee_type: PersonType
+    amount: Decimal = Field(gt=0)
+    payment_date: date
+    payment_mode: PaymentMode
+    notes: Optional[str] = None
+
+
+class PaymentResponse(BaseModel):
+    id: int
+    customer_id: int
+    project_id: int
+    project_name: Optional[str] = None
+    person_id: int
+    person_name: Optional[str] = None
+    payment_number: str
+    payee_type: str
+    amount: Decimal
+    payment_date: date
+    payment_mode: str
+    notes: Optional[str] = None
+    created_by: Optional[int] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class ProjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
     name: str = Field(min_length=1, max_length=255)
-    project_code: str = Field(min_length=1, max_length=64)
     description: Optional[str] = None
     location: Optional[str] = Field(default=None, max_length=500)
     start_date: Optional[date] = None
@@ -22,8 +197,9 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
     name: Optional[str] = Field(default=None, min_length=1, max_length=255)
-    project_code: Optional[str] = Field(default=None, min_length=1, max_length=64)
     description: Optional[str] = None
     location: Optional[str] = Field(default=None, max_length=500)
     start_date: Optional[date] = None

@@ -1,7 +1,7 @@
 """Expense category management routes for Constix."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.constix.dependencies import (
@@ -23,13 +23,19 @@ router = APIRouter(prefix="/api/v1/expense-categories", tags=["constix-expense-c
 
 
 def _seed_default_categories_if_empty(db: Session, customer_id: int) -> None:
-    count = db.scalar(
-        select(func.count()).select_from(ExpenseCategory).where(
-            ExpenseCategory.customer_id == customer_id
+    existing_names = {
+        name.upper()
+        for name in db.scalars(
+            select(ExpenseCategory.name).where(ExpenseCategory.customer_id == customer_id)
         )
-    )
-    if count == 0:
-        for name, description in DEFAULT_EXPENSE_CATEGORIES:
+    }
+    missing = [
+        (name, description)
+        for name, description in DEFAULT_EXPENSE_CATEGORIES
+        if name.upper() not in existing_names
+    ]
+    if missing:
+        for name, description in missing:
             db.add(
                 ExpenseCategory(
                     customer_id=customer_id,

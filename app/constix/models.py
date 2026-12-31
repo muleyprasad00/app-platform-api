@@ -40,6 +40,17 @@ class PaymentMode(str, Enum):
     OTHER = "OTHER"
 
 
+class PersonType(str, Enum):
+    WORKER = "WORKER"
+    CONTRACTOR = "CONTRACTOR"
+
+
+class PurchasePaymentStatus(str, Enum):
+    PAID = "PAID"
+    UNPAID = "UNPAID"
+    PARTIALLY_PAID = "PARTIALLY_PAID"
+
+
 class ActivityStatus(str, Enum):
     NOT_STARTED = "NOT_STARTED"
     IN_PROGRESS = "IN_PROGRESS"
@@ -54,13 +65,11 @@ class AttachmentEntityType(str, Enum):
 
 
 DEFAULT_EXPENSE_CATEGORIES: tuple[tuple[str, str], ...] = (
-    ("MATERIAL", "Construction materials such as cement, steel, sand, bricks"),
-    ("LABOUR", "Daily wages and contractor labour costs"),
     ("TRANSPORT", "Delivery, freight, and vehicle transport charges"),
-    ("EQUIPMENT", "Machinery rental, tools, and equipment maintenance"),
     ("ELECTRICITY", "Site electricity and power expenses"),
     ("WATER", "Site water supply and tanker charges"),
-    ("OTHER", "Miscellaneous project expenses"),
+    ("FUEL", "Fuel for transport and site equipment"),
+    ("MISCELLANEOUS", "Other project expenses not recorded as purchases or payments"),
 )
 
 
@@ -112,6 +121,9 @@ class Project(Base):
     daily_progress_reports: Mapped[list["DailyProgress"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
+    sales_receipts: Mapped[list["SalesReceipt"]] = relationship(back_populates="project")
+    purchases: Mapped[list["Purchase"]] = relationship(back_populates="project")
+    payments: Mapped[list["Payment"]] = relationship(back_populates="project")
 
 
 class ProjectMember(Base):
@@ -328,3 +340,202 @@ class Attachment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class Supplier(Base):
+    __tablename__ = "constix_suppliers"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "name", name="uq_constix_suppliers_customer_name"),
+        Index("ix_constix_suppliers_customer_active", "customer_id", "is_active"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    mobile_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    purchases: Mapped[list["Purchase"]] = relationship(back_populates="supplier")
+
+
+class Person(Base):
+    __tablename__ = "constix_people"
+    __table_args__ = (
+        CheckConstraint("person_type IN ('WORKER', 'CONTRACTOR')", name="ck_constix_people_type"),
+        Index("ix_constix_people_customer_type_active", "customer_id", "person_type", "is_active"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    person_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    mobile_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    payments: Mapped[list["Payment"]] = relationship(back_populates="person")
+
+
+class SalesReceipt(Base):
+    __tablename__ = "constix_sales_receipts"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "receipt_number", name="uq_constix_receipts_customer_number"),
+        CheckConstraint("amount > 0", name="ck_constix_receipts_amount_positive"),
+        CheckConstraint(
+            "payment_mode IN ('CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'OTHER')",
+            name="ck_constix_receipts_payment_mode",
+        ),
+        Index("ix_constix_receipts_customer_project_date", "customer_id", "project_id", "payment_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    receipt_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    customer_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    payment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    payment_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    project: Mapped[Project] = relationship(back_populates="sales_receipts")
+
+    @property
+    def project_name(self) -> Optional[str]:
+        return self.project.name if self.project else None
+
+
+class Purchase(Base):
+    __tablename__ = "constix_purchases"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "purchase_number", name="uq_constix_purchases_customer_number"),
+        CheckConstraint("amount > 0", name="ck_constix_purchases_amount_positive"),
+        CheckConstraint(
+            "payment_status IN ('PAID', 'UNPAID', 'PARTIALLY_PAID')",
+            name="ck_constix_purchases_payment_status",
+        ),
+        Index("ix_constix_purchases_customer_project_date", "customer_id", "project_id", "purchase_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    supplier_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("constix_suppliers.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    purchase_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    purchase_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    payment_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default=PurchasePaymentStatus.UNPAID.value
+    )
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    project: Mapped[Project] = relationship(back_populates="purchases")
+    supplier: Mapped[Optional[Supplier]] = relationship(back_populates="purchases")
+
+    @property
+    def project_name(self) -> Optional[str]:
+        return self.project.name if self.project else None
+
+    @property
+    def supplier_name(self) -> Optional[str]:
+        return self.supplier.name if self.supplier else None
+
+
+class Payment(Base):
+    __tablename__ = "constix_payments"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "payment_number", name="uq_constix_payments_customer_number"),
+        CheckConstraint("amount > 0", name="ck_constix_payments_amount_positive"),
+        CheckConstraint(
+            "payee_type IN ('WORKER', 'CONTRACTOR')", name="ck_constix_payments_payee_type"
+        ),
+        CheckConstraint(
+            "payment_mode IN ('CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'OTHER')",
+            name="ck_constix_payments_payment_mode",
+        ),
+        Index("ix_constix_payments_customer_project_date", "customer_id", "project_id", "payment_date"),
+        Index("ix_constix_payments_customer_person_date", "customer_id", "person_id", "payment_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    person_id: Mapped[int] = mapped_column(
+        ForeignKey("constix_people.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    payment_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    payee_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    payment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    payment_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    project: Mapped[Project] = relationship(back_populates="payments")
+    person: Mapped[Person] = relationship(back_populates="payments")
+
+    @property
+    def project_name(self) -> Optional[str]:
+        return self.project.name if self.project else None
+
+    @property
+    def person_name(self) -> Optional[str]:
+        return self.person.name if self.person else None

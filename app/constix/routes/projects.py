@@ -1,6 +1,7 @@
 """Project management routes for Constix."""
 
 from typing import Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -13,6 +14,7 @@ from app.constix.dependencies import (
     require_constix_admin,
 )
 from app.constix.models import Project, ProjectMember, ProjectStatus
+from app.constix.numbering import get_number_prefix
 from app.constix.schemas import (
     ProjectCreate,
     ProjectMemberCreate,
@@ -61,22 +63,10 @@ def create_project(
     db: Session = Depends(get_db),
     ctx: ConstixContext = Depends(require_constix_admin),
 ) -> Project:
-    project_code = request.project_code.strip()
-    existing = db.scalar(
-        select(Project).where(
-            Project.customer_id == ctx.customer_id,
-            Project.project_code == project_code,
-        )
-    )
-    if existing is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Project code already exists for this customer",
-        )
     project = Project(
         customer_id=ctx.customer_id,
         name=request.name.strip(),
-        project_code=project_code,
+        project_code=f"TMP-{uuid4().hex}",
         description=request.description,
         location=request.location,
         start_date=request.start_date,
@@ -87,6 +77,9 @@ def create_project(
         created_by=ctx.user.id,
     )
     db.add(project)
+    db.flush()
+    prefix = get_number_prefix(db, "projectCodePrefix", "PRJ")
+    project.project_code = f"{prefix}-{project.id:08d}"
     db.commit()
     db.refresh(project)
     return project
@@ -101,21 +94,6 @@ def update_project(
 ) -> Project:
     project = get_accessible_project(db, ctx, project_id)
     updates = request.model_dump(exclude_unset=True)
-    if "project_code" in updates and updates["project_code"] is not None:
-        code = updates["project_code"].strip()
-        existing = db.scalar(
-            select(Project).where(
-                Project.customer_id == ctx.customer_id,
-                Project.project_code == code,
-                Project.id != project.id,
-            )
-        )
-        if existing is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Project code already exists for this customer",
-            )
-        updates["project_code"] = code
     if "status" in updates and updates["status"] is not None:
         updates["status"] = updates["status"].value
     if "name" in updates and updates["name"] is not None:
