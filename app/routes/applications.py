@@ -118,8 +118,6 @@ def update_application_config(
     db: Session = Depends(get_db),
 ) -> ApplicationConfigResponse:
     application = get_application(db, app_id)
-    if not application.is_default:
-        raise HTTPException(status_code=403, detail="Application access denied")
     if not application.is_active:
         raise HTTPException(status_code=404, detail="Application not found")
 

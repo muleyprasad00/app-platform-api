@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     super_admin_name: str = "Super Administrator"
     super_admin_email: str = ""
     super_admin_password: str = ""
+    constix_app_id: str = "constrix"
 
     model_config = SettingsConfigDict(
         env_file=".env",

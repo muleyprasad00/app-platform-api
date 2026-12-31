@@ -1,0 +1,476 @@
+{
+  "application": {
+    "name": "Constrix",
+    "icon": "projects",
+    "description": "Construction project, expense, and daily progress management",
+    "showInLauncher": true
+  },
+  "layout": {
+    "type": "sidebar"
+  },
+  "defaultLandingPage": "constrix-dashboard",
+  "navigation": [
+    {
+      "id": "constrix-dashboard",
+      "label": "Dashboard",
+      "route": "dashboard",
+      "pageType": "configured-dashboard",
+      "icon": "dashboard",
+      "title": "Constrix Dashboard",
+      "description": "Overall construction portfolio KPIs",
+      "roles": ["admin", "user"],
+      "dashboard": {
+        "endpoint": "/api/v1/dashboard/summary",
+        "widgets": [
+          { "title": "Total Projects", "valueField": "total_projects", "format": "number" },
+          { "title": "Active Projects", "valueField": "active_projects", "format": "number" },
+          { "title": "Completed Projects", "valueField": "completed_projects", "format": "number" },
+          { "title": "Total Budget", "valueField": "total_budget", "format": "currency" },
+          { "title": "Total Expenses", "valueField": "total_expenses", "format": "currency" },
+          { "title": "Remaining Budget", "valueField": "remaining_budget", "format": "currency" }
+        ]
+      }
+    },
+    {
+      "id": "constrix-projects",
+      "label": "Projects",
+      "route": "projects",
+      "pageType": "grid",
+      "icon": "projects",
+      "title": "Projects",
+      "description": "Manage construction projects",
+      "roles": ["admin", "user"],
+      "grid": {
+        "dataSource": "/api/v1/projects/",
+        "api": {
+          "endpoint": "/api/v1/projects/",
+          "method": "GET",
+          "mode": "client",
+          "pagination": {
+            "enabled": true,
+            "pageSize": 20,
+            "pageSizeOptions": [10, 20, 50, 100]
+          }
+        },
+        "actions": [
+          {
+            "id": "add-project",
+            "label": "Add Project",
+            "method": "POST",
+            "endpoint": "/api/v1/projects/",
+            "roles": ["admin"],
+            "fields": [
+              { "name": "name", "label": "Project Name", "type": "text", "required": true },
+              { "name": "project_code", "label": "Project Code", "type": "text", "required": true },
+              { "name": "location", "label": "Location", "type": "text" },
+              { "name": "estimated_budget", "label": "Estimated Budget", "type": "currency", "required": true, "min": 0 },
+              {
+                "name": "status",
+                "label": "Status",
+                "type": "select",
+                "defaultValue": "PLANNING",
+                "options": [
+                  { "label": "Planning", "value": "PLANNING" },
+                  { "label": "Active", "value": "ACTIVE" },
+                  { "label": "On Hold", "value": "ON_HOLD" },
+                  { "label": "Completed", "value": "COMPLETED" },
+                  { "label": "Cancelled", "value": "CANCELLED" }
+                ]
+              },
+              { "name": "description", "label": "Description", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "edit-project",
+            "label": "Edit Project",
+            "method": "PUT",
+            "endpoint": "/api/v1/projects/{id}",
+            "scope": "row",
+            "roles": ["admin"],
+            "fields": [
+              { "name": "name", "label": "Project Name", "type": "text", "required": true },
+              { "name": "project_code", "label": "Project Code", "type": "text", "required": true },
+              { "name": "location", "label": "Location", "type": "text" },
+              { "name": "estimated_budget", "label": "Estimated Budget", "type": "currency", "required": true, "min": 0 },
+              {
+                "name": "status",
+                "label": "Status",
+                "type": "select",
+                "options": [
+                  { "label": "Planning", "value": "PLANNING" },
+                  { "label": "Active", "value": "ACTIVE" },
+                  { "label": "On Hold", "value": "ON_HOLD" },
+                  { "label": "Completed", "value": "COMPLETED" },
+                  { "label": "Cancelled", "value": "CANCELLED" }
+                ]
+              },
+              { "name": "description", "label": "Description", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "delete-project",
+            "label": "Archive Project",
+            "method": "DELETE",
+            "endpoint": "/api/v1/projects/{id}",
+            "scope": "row",
+            "roles": ["admin"],
+            "confirmMessage": "Archive this project?"
+          }
+        ],
+        "columnDefs": [
+          { "field": "project_code", "headerName": "Code" },
+          { "field": "name", "headerName": "Project Name" },
+          { "field": "location", "headerName": "Location" },
+          { "field": "status", "headerName": "Status" },
+          { "field": "estimated_budget", "headerName": "Budget" },
+          { "field": "start_date", "headerName": "Start Date" },
+          { "field": "expected_end_date", "headerName": "Expected End" }
+        ]
+      }
+    },
+    {
+      "id": "constrix-expenses",
+      "label": "Expenses",
+      "route": "expenses",
+      "pageType": "grid",
+      "icon": "active",
+      "title": "Expenses",
+      "description": "Track project expenses with server-side pagination",
+      "roles": ["admin", "user"],
+      "grid": {
+        "dataSource": "/api/v1/expenses/",
+        "api": {
+          "endpoint": "/api/v1/expenses/",
+          "method": "GET",
+          "mode": "server",
+          "pagination": {
+            "enabled": true,
+            "pageSize": 20,
+            "pageSizeOptions": [10, 20, 50, 100]
+          },
+          "responseMapping": {
+            "itemsPath": "items",
+            "totalPath": "total"
+          }
+        },
+        "actions": [
+          {
+            "id": "add-expense",
+            "label": "Add Expense",
+            "method": "POST",
+            "endpoint": "/api/v1/expenses/",
+            "roles": ["admin"],
+            "fields": [
+              {
+                "name": "project_id",
+                "label": "Project",
+                "type": "select",
+                "required": true,
+                "optionsSource": {
+                  "endpoint": "/api/v1/projects/",
+                  "labelField": "name",
+                  "valueField": "id"
+                }
+              },
+              {
+                "name": "category_id",
+                "label": "Category",
+                "type": "select",
+                "required": true,
+                "optionsSource": {
+                  "endpoint": "/api/v1/expense-categories/",
+                  "labelField": "name",
+                  "valueField": "id"
+                }
+              },
+              { "name": "amount", "label": "Amount", "type": "currency", "required": true, "min": 0.01 },
+              { "name": "expense_date", "label": "Expense Date", "type": "date", "required": true },
+              {
+                "name": "payment_mode",
+                "label": "Payment Mode",
+                "type": "select",
+                "defaultValue": "CASH",
+                "options": [
+                  { "label": "Cash", "value": "CASH" },
+                  { "label": "UPI", "value": "UPI" },
+                  { "label": "Bank Transfer", "value": "BANK_TRANSFER" },
+                  { "label": "Cheque", "value": "CHEQUE" },
+                  { "label": "Other", "value": "OTHER" }
+                ]
+              },
+              { "name": "reference_number", "label": "Reference Number", "type": "text" },
+              { "name": "description", "label": "Description", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "edit-expense",
+            "label": "Edit Expense",
+            "method": "PUT",
+            "endpoint": "/api/v1/expenses/{id}",
+            "scope": "row",
+            "roles": ["admin"],
+            "fields": [
+              {
+                "name": "category_id",
+                "label": "Category",
+                "type": "select",
+                "required": true,
+                "optionsSource": {
+                  "endpoint": "/api/v1/expense-categories/",
+                  "labelField": "name",
+                  "valueField": "id"
+                }
+              },
+              { "name": "amount", "label": "Amount", "type": "currency", "required": true, "min": 0.01 },
+              { "name": "expense_date", "label": "Expense Date", "type": "date", "required": true },
+              {
+                "name": "payment_mode",
+                "label": "Payment Mode",
+                "type": "select",
+                "options": [
+                  { "label": "Cash", "value": "CASH" },
+                  { "label": "UPI", "value": "UPI" },
+                  { "label": "Bank Transfer", "value": "BANK_TRANSFER" },
+                  { "label": "Cheque", "value": "CHEQUE" },
+                  { "label": "Other", "value": "OTHER" }
+                ]
+              },
+              { "name": "reference_number", "label": "Reference Number", "type": "text" },
+              { "name": "description", "label": "Description", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "delete-expense",
+            "label": "Archive Expense",
+            "method": "DELETE",
+            "endpoint": "/api/v1/expenses/{id}",
+            "scope": "row",
+            "roles": ["admin"],
+            "confirmMessage": "Archive this expense?"
+          }
+        ],
+        "columnDefs": [
+          { "field": "expense_date", "headerName": "Date" },
+          { "field": "project_code", "headerName": "Project Code" },
+          { "field": "project_name", "headerName": "Project Name" },
+          { "field": "category_name", "headerName": "Category Name" },
+          { "field": "amount", "headerName": "Amount" },
+          { "field": "payment_mode", "headerName": "Payment Mode" },
+          { "field": "reference_number", "headerName": "Reference" },
+          { "field": "description", "headerName": "Description" }
+        ]
+      }
+    },
+    {
+      "id": "constrix-expense-categories",
+      "label": "Expense Categories",
+      "route": "expense-categories",
+      "pageType": "grid",
+      "icon": "configuration",
+      "title": "Expense Categories",
+      "description": "Manage customer expense categories",
+      "roles": ["admin", "user"],
+      "grid": {
+        "dataSource": "/api/v1/expense-categories/",
+        "api": {
+          "endpoint": "/api/v1/expense-categories/",
+          "method": "GET",
+          "mode": "client",
+          "pagination": {
+            "enabled": true,
+            "pageSize": 20,
+            "pageSizeOptions": [10, 20, 50, 100]
+          }
+        },
+        "actions": [
+          {
+            "id": "add-category",
+            "label": "Add Category",
+            "method": "POST",
+            "endpoint": "/api/v1/expense-categories/",
+            "roles": ["admin"],
+            "fields": [
+              { "name": "name", "label": "Category Name", "type": "text", "required": true },
+              { "name": "description", "label": "Description", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "edit-category",
+            "label": "Edit Category",
+            "method": "PUT",
+            "endpoint": "/api/v1/expense-categories/{id}",
+            "scope": "row",
+            "roles": ["admin"],
+            "fields": [
+              { "name": "name", "label": "Category Name", "type": "text", "required": true },
+              { "name": "description", "label": "Description", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "delete-category",
+            "label": "Deactivate Category",
+            "method": "DELETE",
+            "endpoint": "/api/v1/expense-categories/{id}",
+            "scope": "row",
+            "roles": ["admin"],
+            "confirmMessage": "Deactivate this expense category?"
+          }
+        ],
+        "columnDefs": [
+          { "field": "name", "headerName": "Category" },
+          { "field": "description", "headerName": "Description" },
+          { "field": "is_active", "headerName": "Active" }
+        ]
+      }
+    },
+    {
+      "id": "constrix-progress",
+      "label": "Daily Progress",
+      "route": "daily-progress",
+      "pageType": "grid",
+      "icon": "projects",
+      "visible": false,
+      "title": "Daily Progress",
+      "description": "Track daily manpower and construction activities",
+      "roles": ["admin", "user"],
+      "grid": {
+        "dataSource": "/api/v1/progress/",
+        "api": {
+          "endpoint": "/api/v1/progress/",
+          "method": "GET",
+          "mode": "client",
+          "pagination": {
+            "enabled": true,
+            "pageSize": 20,
+            "pageSizeOptions": [10, 20, 50, 100]
+          }
+        },
+        "actions": [
+          {
+            "id": "add-progress",
+            "label": "Add Progress Report",
+            "method": "POST",
+            "endpoint": "/api/v1/progress/",
+            "roles": ["admin", "user"],
+            "fields": [
+              {
+                "name": "project_id",
+                "label": "Project",
+                "type": "select",
+                "required": true,
+                "optionsSource": {
+                  "endpoint": "/api/v1/projects/",
+                  "labelField": "name",
+                  "valueField": "id"
+                }
+              },
+              { "name": "report_date", "label": "Report Date", "type": "date", "required": true },
+              { "name": "workers_count", "label": "Workers Count", "type": "number", "required": true, "min": 0 },
+              { "name": "weather", "label": "Weather", "type": "text" },
+              { "name": "description", "label": "Summary", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "edit-progress",
+            "label": "Edit Progress",
+            "method": "PUT",
+            "endpoint": "/api/v1/progress/{id}",
+            "scope": "row",
+            "roles": ["admin", "user"],
+            "fields": [
+              { "name": "workers_count", "label": "Workers Count", "type": "number", "required": true, "min": 0 },
+              { "name": "weather", "label": "Weather", "type": "text" },
+              { "name": "description", "label": "Summary", "type": "textarea" }
+            ]
+          },
+          {
+            "id": "delete-progress",
+            "label": "Archive Progress Report",
+            "method": "DELETE",
+            "endpoint": "/api/v1/progress/{id}",
+            "scope": "row",
+            "roles": ["admin"],
+            "confirmMessage": "Archive this progress report?"
+          }
+        ],
+        "columnDefs": [
+          { "field": "report_date", "headerName": "Report Date" },
+          { "field": "project_code", "headerName": "Project Code" },
+          { "field": "project_name", "headerName": "Project Name" },
+          { "field": "workers_count", "headerName": "Workers" },
+          { "field": "weather", "headerName": "Weather" },
+          { "field": "description", "headerName": "Summary" }
+        ]
+      }
+    },
+    {
+      "id": "constrix-attachments",
+      "label": "Attachments",
+      "route": "attachments",
+      "pageType": "grid",
+      "icon": "applications",
+      "visible": false,
+      "title": "Attachments",
+      "description": "Metadata for receipts, progress photos, and project documents",
+      "roles": ["admin", "user"],
+      "grid": {
+        "dataSource": "/api/v1/attachments/",
+        "api": {
+          "endpoint": "/api/v1/attachments/",
+          "method": "GET",
+          "mode": "client",
+          "pagination": {
+            "enabled": true,
+            "pageSize": 20,
+            "pageSizeOptions": [10, 20, 50, 100]
+          }
+        },
+        "actions": [
+          {
+            "id": "add-attachment",
+            "label": "Add Attachment",
+            "method": "POST",
+            "endpoint": "/api/v1/attachments/",
+            "roles": ["admin", "user"],
+            "fields": [
+              {
+                "name": "project_id",
+                "label": "Project",
+                "type": "select",
+                "required": true,
+                "optionsSource": {
+                  "endpoint": "/api/v1/projects/",
+                  "labelField": "name",
+                  "valueField": "id"
+                }
+              },
+              {
+                "name": "related_entity_type",
+                "label": "Entity Type",
+                "type": "select",
+                "required": true,
+                "options": [
+                  { "label": "Project", "value": "PROJECT" },
+                  { "label": "Expense", "value": "EXPENSE" },
+                  { "label": "Daily Progress", "value": "DAILY_PROGRESS" }
+                ]
+              },
+              { "name": "related_entity_id", "label": "Entity ID", "type": "number", "required": true, "min": 1 },
+              { "name": "file_name", "label": "File Name", "type": "text", "required": true },
+              { "name": "file_type", "label": "MIME Type", "type": "text", "required": true, "placeholder": "application/pdf" },
+              { "name": "file_size", "label": "File Size (bytes)", "type": "number", "required": true, "min": 1 }
+            ]
+          }
+        ],
+        "columnDefs": [
+          { "field": "file_name", "headerName": "File Name" },
+          { "field": "related_entity_type", "headerName": "Entity Type" },
+          { "field": "related_entity_id", "headerName": "Entity ID" },
+          { "field": "file_type", "headerName": "MIME Type" },
+          { "field": "file_size", "headerName": "Size (bytes)" },
+          { "field": "created_at", "headerName": "Uploaded At" }
+        ]
+      }
+    }
+  ]
+}

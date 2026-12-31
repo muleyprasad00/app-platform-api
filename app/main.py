@@ -14,6 +14,12 @@ from app.auth import hash_password
 from app.core.config import settings
 from app.database import get_session_factory
 from app.models import Application, User, UserRole
+from app.constix.routes.attachments import router as constix_attachments_router
+from app.constix.routes.categories import router as constix_categories_router
+from app.constix.routes.dashboard import router as constix_dashboard_router
+from app.constix.routes.expenses import router as constix_expenses_router
+from app.constix.routes.progress import router as constix_progress_router
+from app.constix.routes.projects import router as constix_projects_router
 from app.routes.ai import router as ai_router
 from app.routes.applications import router as applications_router
 from app.routes.auth import router as auth_router
@@ -121,3 +127,9 @@ app.include_router(auth_router)
 app.include_router(applications_router)
 app.include_router(users_router)
 app.include_router(ai_router)
+app.include_router(constix_projects_router)
+app.include_router(constix_expenses_router)
+app.include_router(constix_categories_router)
+app.include_router(constix_progress_router)
+app.include_router(constix_dashboard_router)
+app.include_router(constix_attachments_router)

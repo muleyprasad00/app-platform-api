@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_super_admin
 from app.database import get_db
-from app.models import User
+from app.models import User, UserRole
 from app.routes.applications import can_access_application, get_application
 from app.services.configuration import (
     get_configuration,
@@ -121,7 +121,9 @@ def read_configuration(
     """Fetch configuration only when the user may access the application."""
     try:
         app_record = get_application(db, application)
-        if not can_access_application(db, current_user, app_record):
+        if current_user.role != UserRole.SUPER_ADMIN.value and not can_access_application(
+            db, current_user, app_record
+        ):
             raise HTTPException(status_code=403, detail="Application access denied")
         selected_branch = _resolve_branch(branch)
         return ConfigurationResponse(**get_configuration(application, filename, selected_branch))
